@@ -103,7 +103,8 @@ export const getProfile = cache(async (code: string) => {
           where tournament_id = any(${ids}) and stage='league' and away is not null`,
         sql<
           { tournament_id: string; place: number }[]
-        >`select tournament_id,place from podium where tournament_id = any(${ids}) and player_id=${player.id}`,
+        >`select po.tournament_id,po.place from podium po join tournament t on t.id=po.tournament_id
+          where po.tournament_id = any(${ids}) and po.player_id=${player.id} and t.status='completed'`, // draft podiums never count (C5)
         sql<
           { tournament_id: string }[]
         >`select tournament_id from qualification where tournament_id = any(${ids}) and player_id=${player.id}`,

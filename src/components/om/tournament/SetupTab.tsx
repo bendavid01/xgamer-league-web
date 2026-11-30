@@ -6,6 +6,7 @@ import { PHASE, fieldOpenFor, shortDate } from "../labels";
 import type { Act, Competitions, Workspace } from "../types";
 import { Choice, FormatChoices, PublishSwitch } from "../ui";
 import NewTournament from "./NewTournament";
+import { InlineError, useInlineAct } from "./inline";
 
 /** Setup & Announcements: settings, registration, next season, delete, updates. */
 export default function SetupTab({
@@ -62,6 +63,10 @@ export default function SetupTab({
 function Settings({ data, act }: { data: Workspace; act: Act }) {
   const t = data.tournament;
   const fieldOpen = fieldOpenFor(t.status);
+  // Format and structure: only before any fixture exists (server-checked too).
+  const formatOpen = fieldOpen && data.fixtures.length === 0;
+  const registration = useInlineAct(act);
+  const settings = useInlineAct(act);
   const [format, setFormat] = useState<FormatChoice>(formatChoice(t));
   const [seasonal, setSeasonal] = useState(!!t.season);
   const [published, setPublished] = useState(t.published);
@@ -79,13 +84,15 @@ function Settings({ data, act }: { data: Workspace; act: Act }) {
           {!t.published &&
             t.status === "draft" &&
             " · Opening registration also publishes it on the website."}
+          {!fieldOpen &&
+            " · Registration settings are locked now that the tournament is live."}
         </p>
         <div className="flex flex-wrap gap-3 mt-4">
           <button
             className="button-primary"
             disabled={!fieldOpen || t.status === "open"}
             onClick={() =>
-              void act(
+              void registration.run(
                 { action: "registration", open: true },
                 "Registration is open on the website.",
               )
@@ -97,7 +104,7 @@ function Settings({ data, act }: { data: Workspace; act: Act }) {
             className="button-secondary"
             disabled={!fieldOpen || t.status !== "open"}
             onClick={() =>
-              void act(
+              void registration.run(
                 { action: "registration", open: false },
                 "Registration closed.",
               )
@@ -106,6 +113,7 @@ function Settings({ data, act }: { data: Workspace; act: Act }) {
             Close registration
           </button>
         </div>
+        <InlineError message={registration.error} />
       </section>
 
       <form
@@ -116,7 +124,7 @@ function Settings({ data, act }: { data: Workspace; act: Act }) {
           const num = (k: string) =>
             f.get(k) === "" || f.get(k) === null ? null : Number(f.get(k));
           const closes = String(f.get("registrationCloses") ?? "");
-          void act(
+          void settings.run(
             {
               action: "configure",
               revision: t.revision,
@@ -126,9 +134,19 @@ function Settings({ data, act }: { data: Workspace; act: Act }) {
               format,
               qualifiers: Number(f.get("qualifiers") ?? t.qualifiers),
               legs: Number(f.get("legs") ?? t.legs),
-              perPlayer: format !== "knockout" ? num("perPlayer") : null,
+              // A disabled (locked) field is not in the form: keep the saved value.
+              perPlayer: !formatOpen
+                ? t.opponents
+                : format !== "knockout"
+                  ? num("perPlayer")
+                  : null,
               startsOn: f.get("startsOn") || null,
-              registrationCloses: closes ? `${closes}:00+05:30` : null,
+              // Locked once live: the saved deadline goes back unchanged.
+              registrationCloses: !fieldOpen
+                ? t.registration_closes
+                : closes
+                  ? `${closes}:00+05:30`
+                  : null,
               entryFee: num("entryFee"),
               prize: f.get("prize") ?? "",
               description: f.get("description") ?? "",
@@ -138,6 +156,11 @@ function Settings({ data, act }: { data: Workspace; act: Act }) {
         }}
       >
         <h3 className="text-xl font-bold">Tournament settings</h3>
+        <p className="text-sm text-slate-400 -mt-3">
+          Name, season, publishing, start date, fee, prize and description can
+          be edited at any stage, also after the tournament is live. Every
+          change is logged.
+        </p>
         <div className="flex flex-wrap gap-3">
           <Choice
             name="setupType"
@@ -184,12 +207,14 @@ function Settings({ data, act }: { data: Workspace; act: Act }) {
         </div>
         <PublishSwitch value={published} onChange={setPublished} />
         <fieldset
-          disabled={!fieldOpen}
+          disabled={!formatOpen}
           className="space-y-5 disabled:opacity-60"
         >
-          {!fieldOpen && (
+          {!formatOpen && (
             <p className="text-sm text-amber-200">
-              Format settings are locked because fixtures exist.
+              {data.fixtures.length
+                ? "Format settings are locked because fixtures exist."
+                : "Format settings are locked once the tournament is live."}
             </p>
           )}
           <FormatChoices
@@ -271,6 +296,10 @@ function Settings({ data, act }: { data: Workspace; act: Act }) {
               type="datetime-local"
               defaultValue={closesLocal}
               className="control-input"
+              disabled={!fieldOpen}
+              title={
+                fieldOpen ? undefined : "Locked once the tournament is live"
+              }
             />
           </label>
           <label className="block">
@@ -305,6 +334,7 @@ function Settings({ data, act }: { data: Workspace; act: Act }) {
             className="control-input"
           />
         </label>
+        <InlineError message={settings.error} />
         <div className="om-footer">
           <span />
           <button className="button-primary">Apply</button>

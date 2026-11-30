@@ -9,6 +9,7 @@ import PlayerDetails from "../player/PlayerDetails";
 import { ContactButton } from "../player/WhatsAppSection";
 import type { Act, Workspace } from "../types";
 import { Tabs, XgId, type TabDef } from "../ui";
+import MidLeague from "./MidLeague";
 
 /** Entries & Roster: the roster, new-player applications and returning players. */
 export default function EntriesTab({
@@ -155,12 +156,21 @@ function Roster({
           </button>
         ))}
       </div>
-      {!fieldOpen && (
-        <p className="notice">
-          Fixtures exist, so player changes are locked. Reset fixtures (before
-          any score) to change players.
-        </p>
-      )}
+      {!fieldOpen &&
+        (admin && data.tournament.status === "league" ? (
+          <>
+            <p className="notice">
+              Fixtures exist, so approving, rejecting and removing here are
+              locked. Use the mid-league changes below instead.
+            </p>
+            <MidLeague data={data} act={act} />
+          </>
+        ) : (
+          <p className="notice">
+            Fixtures exist, so player changes are locked. Reset fixtures
+            (before any score) to change players.
+          </p>
+        ))}
       <OmDrawer
         open={!!details}
         onClose={() => setDetails(null)}

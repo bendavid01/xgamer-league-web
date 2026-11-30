@@ -334,10 +334,18 @@ export async function healthReport(): Promise<Section[]> {
   const podiumStrangers =
     await sql`select t.name, po.place from podium po join tournament t on t.id=po.tournament_id
       where not exists (select 1 from application a where a.tournament_id=po.tournament_id and a.player_id=po.player_id and a.status='approved' and a.deleted_at is null)`;
-  const noChampion = await sql`select name from tournament
-      where status='completed' and deleted_at is null and not exists (select 1 from podium where tournament_id=tournament.id and place=1)`;
+  // A finished tournament needs 1st, 2nd and 3rd (fewer only when fewer
+  // players took part), the same rule "Mark completed" enforces.
+  const noChampion = await sql`select t.name from tournament t
+      cross join lateral (select count(*)::int n from application a join player p on p.id=a.player_id
+        where a.tournament_id=t.id and a.status='approved' and a.deleted_at is null and p.deleted_at is null) field
+      where t.status='completed' and t.deleted_at is null
+        and (select count(*) from podium po where po.tournament_id=t.id and po.place <= least(3, field.n))
+          < least(3, greatest(field.n, 1))`;
+  // A podium saved during the knockout is the normal draft before "Mark
+  // completed" (not shown publicly), so only other stages are reported.
   const pending = await sql`select name from tournament
-      where status<>'completed' and deleted_at is null and exists (select 1 from podium where tournament_id=tournament.id)`;
+      where status not in ('completed','knockout') and deleted_at is null and exists (select 1 from podium where tournament_id=tournament.id)`;
   const qMismatch =
     await sql`select t.name, t.qualifiers, count(q.*)::int c from tournament t join qualification q on q.tournament_id=t.id
       group by t.id having count(q.*) <> t.qualifiers`;
@@ -369,19 +377,19 @@ export async function healthReport(): Promise<Section[]> {
         items: podiumStrangers.map((r) => `${r.name}: place ${r.place}`),
       },
       {
-        title: "Finished tournaments with a confirmed champion",
+        title: "Finished tournaments with confirmed final positions",
         level: noChampion.length ? "warn" : "ok",
         detail: noChampion.length
-          ? "Finished, but final positions are not confirmed yet (shown as Podium pending)."
-          : "Every finished tournament has a confirmed champion.",
+          ? "Finished, but 1st, 2nd and 3rd are not all confirmed (shown as Podium pending)."
+          : "Every finished tournament has its 1st, 2nd and 3rd confirmed.",
         items: noChampion.map((r) => r.name),
       },
       {
-        title: "Placements entered before finishing",
+        title: "Placements outside the knockout or a finished tournament",
         level: pending.length ? "info" : "ok",
         detail: pending.length
           ? "Not shown publicly until the tournament is marked completed."
-          : "None.",
+          : "None. Draft positions during the knockout are normal and stay private.",
         items: pending.map((r) => r.name),
       },
       {

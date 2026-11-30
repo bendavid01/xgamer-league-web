@@ -40,6 +40,67 @@ export const auditNote = (min: number, max: number) =>
       message: AUDIT_TEXT_ERROR,
     });
 
+/* ── Playoff evidence: scorelines and dates are normal there ──
+ * "Won 2-1, 3-2 on 28/11/2026" is how a playoff is described, but the digit
+ * rule above reads it as a phone number. For that ONE field, plain scorelines
+ * and real calendar dates are blanked out first and every other check then
+ * runs unchanged. A token is only blanked when it stands alone: not glued to
+ * further digits by a separator, so "98-76-54-32-10" is still a phone number.
+ * Blanking leaves a space, so digits around a scoreline still join up and are
+ * still caught ("98765 4-3 21" fails).
+ */
+// A full stop only joins digits when nothing separates them ("98.76"); a
+// sentence break ("Won 2-1. Then 3-2") does not.
+const ALONE_BEFORE = String.raw`(?<!\p{Nd}\s*[-–:/]\s*)(?<!\p{Nd}\.)(?<!\p{Nd})`;
+const ALONE_AFTER = String.raw`(?!\s*[-–:/]\s*\p{Nd})(?!\.\p{Nd})(?!\p{Nd})`;
+const SCORELINE = new RegExp(
+  `${ALONE_BEFORE}\\p{Nd}{1,2}\\s*[-–:]\\s*\\p{Nd}{1,2}${ALONE_AFTER}`,
+  "gu",
+);
+const DAY_FIRST_DATE = new RegExp(
+  `${ALONE_BEFORE}(\\p{Nd}{1,2})[/.-](\\p{Nd}{1,2})[/.-](\\p{Nd}{4}|\\p{Nd}{2})${ALONE_AFTER}`,
+  "gu",
+);
+const ISO_DATE = new RegExp(
+  `${ALONE_BEFORE}(\\p{Nd}{4})-(\\p{Nd}{2})-(\\p{Nd}{2})${ALONE_AFTER}`,
+  "gu",
+);
+const realDay = (day: string, month: string) =>
+  Number(day) >= 1 &&
+  Number(day) <= 31 &&
+  Number(month) >= 1 &&
+  Number(month) <= 12;
+
+function withoutScoresAndDates(value: string) {
+  return value
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .replace(ISO_DATE, (all, _y, m, d) => (realDay(d, m) ? " " : all))
+    .replace(DAY_FIRST_DATE, (all, d, m) => (realDay(d, m) ? " " : all))
+    .replace(SCORELINE, " ");
+}
+
+export const PLAYOFF_TEXT_ERROR =
+  "Scorelines and dates are fine here (e.g. Won 2-1, 3-2 on 28/11/2026), but leave out phone numbers, codes, email addresses and credentials.";
+
+/** The playoff evidence note: scorelines and dates allowed, phone numbers still refused. */
+export const playoffNote = (min: number, max: number) =>
+  z
+    .string()
+    .trim()
+    .min(min)
+    .max(max)
+    .refine((value) => !containsSensitiveText(withoutScoresAndDates(value)), {
+      message: PLAYOFF_TEXT_ERROR,
+    });
+
+/** Audit copy of a playoff note: kept when it passes `playoffNote`, else redacted. */
+export function playoffText(value: string | null) {
+  return value !== null && containsSensitiveText(withoutScoresAndDates(value))
+    ? "[REDACTED]"
+    : value;
+}
+
 /** Scrub human-readable text copied into a new audit record, including old values. */
 export function auditText(value: string): string;
 export function auditText(value: string | null): string | null;

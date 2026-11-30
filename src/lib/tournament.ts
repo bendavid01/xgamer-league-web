@@ -240,6 +240,30 @@ export function leagueKnockout(
   return knockout(ranked.slice(0, qualifiers));
 }
 
+type Ranked = { id: string; pts: number; gd: number; gf: number };
+
+/**
+ * A tie exactly across the Top-N cutoff of an already ranked table: players
+ * N and N+1 level on points, goal difference AND goals scored (the name and id
+ * tie-breaks are display-only). Returns everyone level with them, how many of
+ * those still qualify (`needed`) and the cutoff group's first index (`start`);
+ * null when the cutoff is clean. Shared by the server and the OM tie form.
+ */
+export function cutoffTie<T extends Ranked>(ranked: T[], qualifiers: number) {
+  const a = ranked[qualifiers - 1],
+    b = ranked[qualifiers];
+  if (!a || !b) return null;
+  const same = (p: Ranked) => p.pts === a.pts && p.gd === a.gd && p.gf === a.gf;
+  if (!same(b)) return null;
+  const tied = ranked.filter(same);
+  const start = ranked.findIndex((p) => p.id === tied[0].id);
+  return { tied, start, needed: qualifiers - start };
+}
+
+/** Level on points, goal difference and goals scored: the server's real tie-break. */
+export const levelOnTable = (a: Ranked, b: Ranked) =>
+  a.pts === b.pts && a.gd === b.gd && a.gf === b.gf;
+
 /**
  * Top-N qualification from a completed league table (any field size).
  * The caller guarantees every scheduled league fixture has a confirmed score.
@@ -260,14 +284,9 @@ export function qualifyTopN(
       "Choose Top 2, 4, 8, 16 or 32, fewer than the number of players.",
     );
   const ranked = standings(entrants, results);
-  const a = ranked[qualifiers - 1],
-    b = ranked[qualifiers];
-  const same = (p: (typeof ranked)[number]) =>
-    p.pts === a.pts && p.gd === a.gd && p.gf === a.gf;
-  if (b && same(b)) {
-    const tied = ranked.filter(same);
-    const start = ranked.findIndex((p) => p.id === tied[0].id),
-      needed = qualifiers - start;
+  const tie = cutoffTie(ranked, qualifiers);
+  if (tie) {
+    const { tied, start, needed } = tie;
     if (
       playoffWinners.length !== needed ||
       new Set(playoffWinners).size !== needed ||
@@ -284,6 +303,59 @@ export function qualifyTopN(
   if (playoffWinners.length)
     throw new Error("Playoff winners are only needed for a tied cutoff.");
   return ranked.slice(0, qualifiers);
+}
+
+/**
+ * Fixtures for a player joining a league that is already running: one match
+ * (two over a home-and-away league, home and away swapped) against every
+ * current opponent. Existing fixtures are never moved or renumbered. Each new
+ * match goes into the earliest existing round where neither side plays yet
+ * (in an odd field that is the round the opponent rests), else into a new
+ * round after the last one. Second-leg matches start in the second half.
+ */
+export function lateEntryFixtures(
+  newcomer: string,
+  opponents: string[],
+  existing: { round: number; slot: number; home: string; away: string | null }[],
+  legs: number,
+) {
+  if (opponents.includes(newcomer) || !opponents.length)
+    throw new Error("Choose a new player and at least one opponent.");
+  const rounds = new Map<number, { busy: Set<string>; slot: number }>();
+  for (const f of existing) {
+    const r = rounds.get(f.round) ?? { busy: new Set<string>(), slot: -1 };
+    r.busy.add(f.home);
+    if (f.away) r.busy.add(f.away);
+    r.slot = Math.max(r.slot, f.slot);
+    rounds.set(f.round, r);
+  }
+  const lastExisting = Math.max(0, ...rounds.keys());
+  let last = lastExisting;
+  const out: { round: number; slot: number; home: string; away: string }[] =
+    [];
+  const place = (home: string, away: string, from: number) => {
+    const keys = [...rounds.keys()].sort((a, b) => a - b);
+    for (const round of keys) {
+      const r = rounds.get(round)!;
+      if (round < from || r.busy.has(home) || r.busy.has(away)) continue;
+      r.busy.add(home).add(away);
+      out.push({ round, slot: ++r.slot, home, away });
+      return;
+    }
+    last++;
+    rounds.set(last, { busy: new Set([home, away]), slot: 0 });
+    out.push({ round: last, slot: 0, home, away });
+  };
+  // Alternate home and away, so the newcomer's counts differ by at most one.
+  const firstLeg = opponents.map((q, i) =>
+    i % 2 === 0 ? [newcomer, q] : [q, newcomer],
+  );
+  for (const [h, a] of firstLeg) place(h, a, 1);
+  if (legs === 2) {
+    const secondHalf = Math.floor(lastExisting / 2) + 1;
+    for (const [h, a] of firstLeg) place(a, h, secondHalf);
+  }
+  return out;
 }
 
 /**

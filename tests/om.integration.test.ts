@@ -102,7 +102,10 @@ async function configure(t: string, patch: Record<string, unknown>) {
     legs: row.legs,
     perPlayer: row.opponents,
     startsOn: null,
-    registrationCloses: null,
+    // A registration setting: locked once live, so it is sent back unchanged.
+    registrationCloses: row.registration_closes
+      ? new Date(row.registration_closes).toISOString()
+      : null,
     entryFee: null,
     prize: null,
     description: null,
@@ -292,6 +295,26 @@ test(
         }),
       /frozen|changed/,
     );
+    // C3: a knockout cannot be completed until 1st, 2nd AND 3rd are recorded.
+    await assert.rejects(
+      () => cmd({ action: "complete", tournament: cup.id }),
+      { status: 409, message: /Record 1st, 2nd and 3rd/ },
+    );
+    await cmd({
+      action: "podium",
+      tournament: cup.id,
+      places: [players[1], players[0], null],
+    });
+    await assert.rejects(
+      () => cmd({ action: "complete", tournament: cup.id }),
+      /Record 1st, 2nd and 3rd/,
+    );
+    assert.equal((await tour(cup.id)).status, "knockout", "nothing changed");
+    await cmd({
+      action: "podium",
+      tournament: cup.id,
+      places: [players[1], players[0], players[2]],
+    });
     await cmd({ action: "complete", tournament: cup.id });
     assert.equal((await tour(cup.id)).status, "completed");
     assert.deepEqual(
@@ -314,6 +337,16 @@ test(
     );
     await cmd({ action: "registration", tournament: night.id, open: false });
     await cmd({ action: "start", tournament: night.id });
+    await assert.rejects(
+      () => cmd({ action: "complete", tournament: night.id }),
+      /Record 1st, 2nd and 3rd/,
+    );
+    const nightIds = (await apps(night.id)).map((a) => a.player_id);
+    await cmd({
+      action: "podium",
+      tournament: night.id,
+      places: [nightIds[2], nightIds[0], nightIds[1]],
+    });
     await cmd({ action: "complete", tournament: night.id });
     assert.equal((await tour(night.id)).status, "completed");
 
@@ -531,10 +564,24 @@ test(
 
     // Knockout: final positions entered by an admin.
     const nightApps = await apps(night);
+    // Completed: all three places stay required.
+    await assert.rejects(
+      () =>
+        cmd({
+          action: "podium",
+          tournament: night,
+          places: [nightApps[2].player_id, nightApps[0].player_id, null],
+        }),
+      /Set 1st, 2nd and 3rd/,
+    );
     await cmd({
       action: "podium",
       tournament: night,
-      places: [nightApps[2].player_id, nightApps[0].player_id, null],
+      places: [
+        nightApps[2].player_id,
+        nightApps[0].player_id,
+        nightApps[1].player_id,
+      ],
     });
     await assert.rejects(
       () =>
@@ -620,6 +667,509 @@ test(
       "Deleted tournament",
       "Restored tournament",
     ]);
+  },
+);
+
+/* ─────────── End-of-tournament lifecycle and main-admin controls ─────────── */
+
+const coordinator = { id: "123456789012345678", role: "coordinator" as const };
+const asCoordinator = (c: Record<string, unknown>) =>
+  run(coordinator, c as Parameters<Control["run"]>[1]);
+const forbidden = { status: 403 };
+const REASON = "Score was typed into the wrong match";
+/** Synthetic player numbers 50–75 are reserved for these lifecycle tests. */
+const codeOf = async (name: string) => {
+  const [p] = await sql`select public_no from player where gaming_name=${name}`;
+  return `XG-${String(p.public_no).padStart(4, "0")}`;
+};
+const idOf = async (name: string) =>
+  (await sql`select id from player where gaming_name=${name}`)[0].id as string;
+/** A published league with these players approved and fixtures generated. */
+async function runningLeague(
+  name: string,
+  format: "league" | "league_knockout",
+  numbers: number[],
+  patch: Record<string, unknown> = {},
+) {
+  const { id } = (await cmd({
+    action: "create",
+    name,
+    format,
+    season: null,
+    published: true,
+  })) as { id: string };
+  await configure(id, { format, ...patch });
+  await cmd({ action: "registration", tournament: id, open: true });
+  for (const i of numbers) await join(id, i, `10.6.${i}.1`);
+  const all = await apps(id);
+  await cmd({
+    action: "review",
+    tournament: id,
+    status: "approved",
+    verified: true,
+    items: all.map(({ id, revision }) => ({ id, revision })),
+  });
+  await cmd({ action: "registration", tournament: id, open: false });
+  await cmd({ action: "generate", tournament: id, shuffle: false });
+  return id;
+}
+/** Scores every open fixture: the lower name wins 2–0, unless `score` decides. */
+async function playAll(
+  t: string,
+  score?: (home: string, away: string) => [number, number] | null,
+) {
+  const names = new Map(
+    (await apps(t)).map((a) => [a.player_id, a.gaming_name as string]),
+  );
+  for (const f of await sql`select * from fixture where tournament_id=${t} and home_score is null order by round,slot`) {
+    const h = names.get(f.home)!,
+      a = names.get(f.away)!;
+    const [homeScore, awayScore] =
+      score?.(h, a) ?? (h.localeCompare(a) < 0 ? [2, 0] : [0, 2]);
+    await cmd({
+      action: "score",
+      tournament: t,
+      id: f.id,
+      revision: f.revision,
+      homeScore,
+      awayScore,
+    });
+  }
+}
+const PENDING_CHECK = "Placements outside the knockout or a finished tournament";
+const FINISHED_CHECK = "Finished tournaments with confirmed final positions";
+
+test(
+  "League + Knockout: cutoff playoff with scorelines, podium rules, private drafts, step back and re-complete",
+  { skip },
+  async () => {
+    const { execute } = await import("../src/lib/control");
+    const { getRecords } = await import("../src/lib/records");
+    const t = await runningLeague("Lifecycle Cup", "league_knockout", [
+      50, 51, 52, 53, 54, 55,
+    ]);
+    const [p50, p51, p52, p53, p54] = await Promise.all(
+      ["P50", "P51", "P52", "P53", "P54"].map(idOf),
+    );
+    // P53 and P54 draw 1–1: level on points, goal difference AND goals scored
+    // across the Top 4 cutoff.
+    await playAll(t, (h, a) =>
+      [h, a].sort().join() === "P53,P54" ? [1, 1] : null,
+    );
+    await assert.rejects(
+      () => cmd({ action: "qualify", tournament: t }),
+      { status: 409, message: /choose 1 playoff winner/ },
+    );
+    // C2: scorelines and dates are fine in the playoff note; phone numbers are not.
+    await assert.rejects(
+      () =>
+        execute(
+          {
+            action: "qualify",
+            tournament: t,
+            playoffWinners: [p54],
+            evidence: "Won 2-1, call +91 98765 43210",
+          },
+          asAdmin,
+        ),
+      { status: 400, message: /leave out phone numbers/ },
+    );
+    // Winners without a playoff note are refused too.
+    await assert.rejects(
+      () => cmd({ action: "qualify", tournament: t, playoffWinners: [p54] }),
+      /Note how the playoff was decided/,
+    );
+    const evidence = "Won 2-1, 3-2 on 28/11/2026";
+    await execute(
+      { action: "qualify", tournament: t, playoffWinners: [p54], evidence },
+      asAdmin,
+    );
+    assert.equal((await tour(t)).status, "knockout");
+    assert.deepEqual(
+      (
+        await sql`select player_id from qualification where tournament_id=${t} order by rank`
+      ).map((r) => r.player_id),
+      [p50, p51, p52, p54],
+    );
+    const [q] =
+      await sql`select after_value from audit_event where tournament_id=${t} and action='qualify'`;
+    assert.equal(q.after_value.evidence, evidence, "kept, not redacted");
+
+    // C3: no completion before 1st, 2nd and 3rd.
+    await assert.rejects(
+      () => cmd({ action: "complete", tournament: t }),
+      /Record 1st, 2nd and 3rd/,
+    );
+    // C4: only the Top 4 by default; a main-admin override needs a reason.
+    await assert.rejects(
+      () =>
+        cmd({ action: "podium", tournament: t, places: [p53, p50, p51] }),
+      { status: 400, message: /Only the Top 4 qualifiers/ },
+    );
+    await assert.rejects(
+      () =>
+        asCoordinator({
+          action: "podium",
+          tournament: t,
+          places: [p53, p50, p51],
+          override: true,
+          reason: REASON,
+        }),
+      forbidden,
+    );
+    await assert.rejects(
+      () =>
+        cmd({
+          action: "podium",
+          tournament: t,
+          places: [p53, p50, p51],
+          override: true,
+        }),
+      /Give a reason/,
+    );
+    await cmd({ action: "podium", tournament: t, places: [p51, p50, p52] });
+
+    // C5: a podium saved during the knockout is a private draft.
+    const code51 = await codeOf("P51");
+    const private51 = async () => {
+      const profile = (await getProfile(code51))!;
+      const entry = profile.career.find((c) => c.id === t)!;
+      const records = (await getRecords())!;
+      return {
+        gold: profile.trophies.gold,
+        podium: entry.podium,
+        strip: (await getTournament(t))!.podium,
+        titles: records.players.find((p) => p.id === p51)!.titles,
+        hall: records.hall.some((h) => h.id === t),
+      };
+    };
+    assert.deepEqual(await private51(), {
+      gold: 0,
+      podium: null,
+      strip: [null, null, null],
+      titles: 0,
+      hall: false,
+    });
+
+    await cmd({ action: "complete", tournament: t });
+    assert.deepEqual(await private51(), {
+      gold: 1,
+      podium: 1,
+      strip: [p51, p50, p52],
+      titles: 1,
+      hall: true,
+    });
+    // A finished tournament keeps all three places.
+    await assert.rejects(
+      () => cmd({ action: "podium", tournament: t, places: [p51, p50, null] }),
+      /Set 1st, 2nd and 3rd/,
+    );
+
+    // Step back Completed → Knockout: main admins only, with a reason.
+    await assert.rejects(
+      () =>
+        asCoordinator({
+          action: "step_back",
+          tournament: t,
+          from: "completed",
+          reason: REASON,
+        }),
+      forbidden,
+    );
+    await cmd({ action: "step_back", tournament: t, from: "completed", reason: REASON });
+    assert.equal((await tour(t)).status, "knockout");
+    assert.equal((await private51()).gold, 0, "trophies hide again at once");
+    assert.equal(
+      (await sql`select count(*)::int n from podium where tournament_id=${t}`)[0].n,
+      3,
+      "draft positions kept",
+    );
+    // A stale page cannot step back twice.
+    await assert.rejects(
+      () => cmd({ action: "step_back", tournament: t, from: "completed", reason: REASON }),
+      /moved on meanwhile/,
+    );
+
+    // Knockout → League: Top 4 and draft podium cleared, scores editable again.
+    await cmd({ action: "step_back", tournament: t, from: "knockout", reason: REASON });
+    assert.equal((await tour(t)).status, "league");
+    assert.equal(
+      (await sql`select count(*)::int n from qualification where tournament_id=${t}`)[0].n,
+      0,
+    );
+    assert.equal(
+      (await sql`select count(*)::int n from podium where tournament_id=${t}`)[0].n,
+      0,
+    );
+    const [draw] =
+      await sql`select * from fixture where tournament_id=${t} and home_score=1 and away_score=1`;
+    // P53 wins the corrected match, so the cutoff is clean now.
+    const p53Home = draw.home === p53;
+    await cmd({
+      action: "score",
+      tournament: t,
+      id: draw.id,
+      revision: draw.revision,
+      homeScore: p53Home ? 2 : 1,
+      awayScore: p53Home ? 1 : 2,
+    });
+    await cmd({ action: "qualify", tournament: t });
+    assert.deepEqual(
+      (
+        await sql`select player_id from qualification where tournament_id=${t} order by rank`
+      ).map((r) => r.player_id),
+      [p50, p51, p52, p53],
+    );
+    await cmd({ action: "podium", tournament: t, places: [p50, p51, p53] });
+    await cmd({ action: "complete", tournament: t });
+    assert.equal((await tour(t)).status, "completed");
+
+    // Main-admin override with a reason: a non-qualifier on the podium, logged.
+    const why = "Qualifier withdrew before the final";
+    await cmd({
+      action: "podium",
+      tournament: t,
+      places: [p54, p50, p51],
+      override: true,
+      reason: why,
+    });
+    const log =
+      await sql`select summary,after_value from audit_event where tournament_id=${t} and action in ('podium','step_back') order by id`;
+    const steps = log.filter((l) => l.summary.startsWith("Stepped back"));
+    assert.deepEqual(
+      steps.map((l) => l.summary),
+      ["Stepped back: Completed → Knockout", "Stepped back: Knockout → League"],
+    );
+    assert(steps.every((l) => l.after_value.reason === REASON));
+    const last = log.at(-1)!;
+    assert.equal(last.summary, "Saved final positions (main-admin override)");
+    assert.equal(last.after_value.reason, why);
+    assert.equal(last.after_value.override, true);
+
+    // Basic info stays editable after the tournament is finished.
+    await configure(t, { name: "Lifecycle Cup Renamed", prize: "Trophy" });
+    assert.equal((await tour(t)).prize, "Trophy");
+    // Format is locked once fixtures exist; registration settings once live.
+    await assert.rejects(() => configure(t, { legs: 2 }), /Format settings are locked/);
+    await assert.rejects(
+      () => configure(t, { registrationCloses: "2026-12-30T21:00:00+05:30" }),
+      /Registration settings are locked/,
+    );
+    await assert.rejects(
+      () => cmd({ action: "registration", tournament: t, open: true }),
+      /can't change/,
+    );
+  },
+);
+
+test(
+  "League only: podium follows the table, a main-admin override needs a reason, step back Completed → League",
+  { skip },
+  async () => {
+    const t = await runningLeague("Table League", "league", [60, 61, 62, 63]);
+    const [p60, p61, p62] = await Promise.all(["P60", "P61", "P62"].map(idOf));
+    await playAll(t);
+    await assert.rejects(
+      () => cmd({ action: "complete", tournament: t, podium: [p60, p61, null] }),
+      /Set 1st, 2nd and 3rd/,
+    );
+    await assert.rejects(
+      () => cmd({ action: "complete", tournament: t, podium: [p61, p60, p62] }),
+      { status: 400, message: /differ from the final league table/ },
+    );
+    await assert.rejects(
+      () =>
+        asCoordinator({
+          action: "complete",
+          tournament: t,
+          podium: [p61, p60, p62],
+          override: true,
+          reason: REASON,
+        }),
+      forbidden,
+    );
+    const why = "Playoff for first place decided the title";
+    await cmd({
+      action: "complete",
+      tournament: t,
+      podium: [p61, p60, p62],
+      override: true,
+      reason: why,
+    });
+    const [done] =
+      await sql`select summary,after_value from audit_event where tournament_id=${t} and action='complete'`;
+    assert.match(done.summary, /override/);
+    assert.equal(done.after_value.reason, why);
+    assert.equal(done.after_value.sameAsTable, false);
+    const code61 = await codeOf("P61");
+    assert.equal((await getProfile(code61))!.trophies.gold, 1);
+
+    // Step back Completed → League: positions cleared (kept in the log), hidden at once.
+    await cmd({ action: "step_back", tournament: t, from: "completed", reason: REASON });
+    assert.equal((await tour(t)).status, "league");
+    assert.equal((await getProfile(code61))!.trophies.gold, 0);
+    const [back] =
+      await sql`select before_value from audit_event where tournament_id=${t} and action='step_back'`;
+    assert.equal(back.before_value.podium.length, 3);
+    // Scores are editable again; finishing in table order needs no override.
+    const [f] = await sql`select * from fixture where tournament_id=${t} order by round,slot limit 1`;
+    await cmd({
+      action: "score",
+      tournament: t,
+      id: f.id,
+      revision: f.revision,
+      homeScore: f.home_score,
+      awayScore: f.away_score,
+    });
+    await cmd({ action: "complete", tournament: t, podium: [p60, p61, p62] });
+    assert.equal((await tour(t)).status, "completed");
+    assert.equal((await getProfile(await codeOf("P60")))!.trophies.gold, 1);
+  },
+);
+
+test(
+  "Mid-league roster: add generates only the missing fixtures, remove needs zero scored, swap transfers the slot",
+  { skip },
+  async () => {
+    const { snapshot } = await import("../src/lib/control");
+    const pool = await newOpenCup("Roster Pool");
+    // Players who are not in the league yet: they exist through another cup.
+    await join(pool, 70, "10.7.70.1");
+    await join(pool, 71, "10.7.71.1");
+    const t = await runningLeague(
+      "Roster League",
+      "league_knockout",
+      [64, 65, 66, 67, 68],
+      { legs: 2, qualifiers: 2 },
+    );
+    const [p64, p65] = await Promise.all(["P64", "P65"].map(idOf));
+    const fixtures = () =>
+      sql`select id,round,slot,home,away,home_score,away_score from fixture where tournament_id=${t} order by id`;
+    assert.equal((await fixtures()).length, 20, "5 players, home & away");
+    // P64 plays one match.
+    const [first] =
+      await sql`select * from fixture where tournament_id=${t} and (home=${p64} or away=${p64}) order by round limit 1`;
+    await cmd({
+      action: "score",
+      tournament: t,
+      id: first.id,
+      revision: first.revision,
+      // P64 wins 3–0, home or away.
+      homeScore: first.home === p64 ? 3 : 0,
+      awayScore: first.home === p64 ? 0 : 3,
+    });
+    const before = JSON.stringify(await fixtures());
+    const code70 = await codeOf("P70");
+
+    // Main admins only, with a reason.
+    await assert.rejects(
+      () =>
+        asCoordinator({
+          action: "roster_add",
+          tournament: t,
+          code: code70,
+          verified: true,
+          reason: REASON,
+        }),
+      forbidden,
+    );
+    await cmd({
+      action: "roster_add",
+      tournament: t,
+      code: code70,
+      verified: true,
+      reason: "Late entry agreed by every player",
+    });
+    const p70 = await idOf("P70");
+    const now = await fixtures();
+    assert.equal(now.length, 30, "10 new fixtures: 5 opponents × home and away");
+    assert.equal(
+      JSON.stringify(now.filter((f) => f.home !== p70 && f.away !== p70)),
+      before,
+      "existing fixtures and scores untouched",
+    );
+    const pairs = new Map<string, number>();
+    const rounds = new Map<number, string[]>();
+    for (const f of now) {
+      const key = [f.home, f.away].sort().join();
+      pairs.set(key, (pairs.get(key) ?? 0) + 1);
+      rounds.set(f.round, [...(rounds.get(f.round) ?? []), f.home, f.away]);
+    }
+    assert.equal(pairs.size, 15, "6 players: 15 pairs");
+    assert([...pairs.values()].every((n) => n === 2), "each pair twice");
+    for (const people of rounds.values())
+      assert.equal(new Set(people).size, people.length, "nobody twice in a round");
+    await assert.rejects(
+      () =>
+        cmd({
+          action: "roster_add",
+          tournament: t,
+          code: code70,
+          verified: true,
+          reason: REASON,
+        }),
+      /already playing/,
+    );
+
+    // Remove with zero scored matches: entry and unplayed fixtures go together.
+    await cmd({ action: "roster_remove", tournament: t, playerId: p70, reason: REASON });
+    assert.equal((await fixtures()).length, 20);
+    assert.equal(JSON.stringify(await fixtures()), before);
+    await snapshot(t, asAdmin); // standings() does not throw
+    // Remove with a scored match: refused, Swap / Replace instead.
+    await assert.rejects(
+      () => cmd({ action: "roster_remove", tournament: t, playerId: p64, reason: REASON }),
+      { status: 409, message: /Swap \/ Replace/ },
+    );
+
+    // Swap: P71 takes over P64's whole slot, the played result included.
+    await cmd({
+      action: "roster_swap",
+      tournament: t,
+      out: p64,
+      code: await codeOf("P71"),
+      verified: true,
+      reason: "Player dropped out after round one",
+    });
+    const p71 = await idOf("P71");
+    const after = await fixtures();
+    assert.equal(after.length, 20);
+    assert(after.every((f) => f.home !== p64 && f.away !== p64));
+    assert.equal(after.filter((f) => f.home === p71 || f.away === p71).length, 8);
+    const scored = after.find((f) => f.id === first.id)!;
+    assert.equal(
+      scored.home === p71 ? scored.home_score : scored.away_score,
+      3,
+      "result kept with the slot",
+    );
+    assert(
+      (await apps(t)).every((a) => a.player_id !== p64),
+      "P64's entry is withdrawn",
+    );
+    const snap = await snapshot(t, asAdmin);
+    assert.equal(snap.standings.length, 5);
+    assert(snap.standings.some((r) => r.id === p71 && r.pts === 3));
+    const log =
+      await sql`select summary,affected,after_value from audit_event where tournament_id=${t} and action like 'roster_%' order by id`;
+    assert.deepEqual(
+      log.map((l) => l.summary),
+      [
+        "Added player mid-league (10 new fixtures)",
+        "Removed player mid-league (10 unplayed fixtures deleted)",
+        "Replaced player mid-league (slot transferred)",
+      ],
+    );
+    assert(log.every((l) => typeof l.after_value.reason === "string"));
+
+    // The league still finishes cleanly: no "Invalid result." anywhere.
+    await playAll(t);
+    await cmd({ action: "qualify", tournament: t });
+    assert.equal((await tour(t)).status, "knockout");
+    // Roster changes are only possible while the league runs.
+    await assert.rejects(
+      () => cmd({ action: "roster_remove", tournament: t, playerId: p65, reason: REASON }),
+      /while the league is running/,
+    );
   },
 );
 
@@ -1004,5 +1554,48 @@ test(
       { name, hash },
       { name: pending.name, hash: pending.hash },
     ]);
+  },
+);
+
+// Kept last, with one health report at the very end: on the local PGlite
+// harness a health report can desync the single shared session (seen on main
+// too); CI's real PostgreSQL is unaffected.
+test(
+  "System Health: a draft podium during the knockout is not a warning; a finished tournament missing a place is",
+  { skip },
+  async () => {
+    const knockoutCup = async (name: string, numbers: number[]) => {
+      const t = await newOpenCup(name);
+      await configure(t, { format: "knockout" });
+      for (const i of numbers) await join(t, i, `10.8.${i}.1`);
+      const all = await apps(t);
+      await cmd({
+        action: "review",
+        tournament: t,
+        status: "approved",
+        verified: true,
+        items: all.map(({ id, revision }) => ({ id, revision })),
+      });
+      await cmd({ action: "registration", tournament: t, open: false });
+      await cmd({ action: "start", tournament: t });
+      const ids = (await apps(t)).map((a) => a.player_id);
+      await cmd({ action: "podium", tournament: t, places: ids.slice(0, 3) });
+      return t;
+    };
+    // Knockout running, positions saved as a draft: normal, not reported.
+    await knockoutCup("Draft Podium Cup", [72, 73, 74]);
+    // Finished, then a place goes missing (as in older data): reported.
+    const short = await knockoutCup("Short Podium Cup", [75, 95, 96]);
+    await cmd({ action: "complete", tournament: short });
+    await sql`delete from podium where tournament_id=${short} and place=3`;
+    const { healthReport } = await import("../src/lib/health");
+    const checks = (await healthReport()).flatMap((s) => s.checks);
+    const items = (title: string) =>
+      checks.find((c) => c.title === title)?.items ?? [];
+    assert(!items(PENDING_CHECK).includes("Draft Podium Cup"));
+    assert(!items(FINISHED_CHECK).includes("Draft Podium Cup"));
+    assert(items(FINISHED_CHECK).includes("Short Podium Cup"));
+    for (const done of ["Lifecycle Cup Renamed", "Table League", "November Cup"])
+      assert(!items(FINISHED_CHECK).includes(done), done);
   },
 );

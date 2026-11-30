@@ -5,15 +5,23 @@ import { actor, allowedOrigin, HttpError } from "./api";
 import { decrypt } from "./private-data";
 import {
   buildLeague,
+  lateEntryFixtures,
   qualifyTopN,
   standings,
   type Entrant,
 } from "./tournament";
 import { allowed, adminIds, type Actor } from "./access";
-import { playerCode } from "./codes";
+import { codeNumber, playerCode } from "./codes";
 import { FORMAT_LABEL, storedFormat, tournamentLabel } from "./labels";
 import { maskPhone } from "./phone";
-import { AUDIT_TEXT_ERROR, auditNote, auditText } from "./audit-text";
+import {
+  AUDIT_TEXT_ERROR,
+  PLAYOFF_TEXT_ERROR,
+  auditNote,
+  auditText,
+  playoffNote,
+  playoffText,
+} from "./audit-text";
 import { tournamentParticipants } from "./tournament-participants";
 import { pendingReturningRegistrations } from "./returning-registration";
 import {
@@ -42,6 +50,13 @@ const tname = auditNote(2, 80);
 const formatInput = z.enum(["league", "knockout", "league_knockout"]);
 /** null = one-off cup; a number = that season of the competition named `name`. */
 const seasonInput = z.number().int().min(1).max(999).nullable();
+/** Plain-English reason for a main-admin lifecycle decision (phone numbers refused). */
+const lifecycleReason = auditNote(10, 300);
+/** A player joining mid-league: one of this tournament's entries, or any XG ID. */
+const incomingPlayer = {
+  playerId: uuid.optional(),
+  code: z.string().trim().max(20).optional(),
+};
 const command = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("create"),
@@ -117,7 +132,8 @@ const command = z.discriminatedUnion("action", [
     action: z.literal("qualify"),
     tournament: tid,
     playoffWinners: z.array(uuid).max(32).optional(),
-    evidence: auditNote(10, 2000).optional(),
+    // Scorelines and dates are allowed in this one note; phone numbers are not.
+    evidence: playoffNote(10, 2000).optional(),
   }),
   z.object({ action: z.literal("start"), tournament: tid }),
   z.object({
@@ -131,6 +147,9 @@ const command = z.discriminatedUnion("action", [
     action: z.literal("podium"),
     tournament: tid,
     places: z.array(uuid.nullable()).length(3),
+    /** Main admin: allow places outside the default rule (qualifiers / table order). */
+    override: z.boolean().optional(),
+    reason: lifecycleReason.optional(),
   }),
   z.object({
     action: z.literal("delete_tournament"),
@@ -144,6 +163,37 @@ const command = z.discriminatedUnion("action", [
     tournament: tid,
     /** League-only: the organizer-confirmed 1st, 2nd, 3rd (required to finish). */
     podium: z.array(uuid.nullable()).length(3).optional(),
+    /** League-only: a main admin overrides the table order, with a reason. */
+    override: z.boolean().optional(),
+    reason: lifecycleReason.optional(),
+  }),
+  z.object({
+    action: z.literal("step_back"),
+    tournament: tid,
+    /** The stage the admin saw; a stale page cannot step back twice. */
+    from: z.enum(["completed", "knockout"]),
+    reason: lifecycleReason,
+  }),
+  z.object({
+    action: z.literal("roster_add"),
+    tournament: tid,
+    ...incomingPlayer,
+    verified: z.literal(true),
+    reason: lifecycleReason,
+  }),
+  z.object({
+    action: z.literal("roster_remove"),
+    tournament: tid,
+    playerId: uuid,
+    reason: lifecycleReason,
+  }),
+  z.object({
+    action: z.literal("roster_swap"),
+    tournament: tid,
+    out: uuid,
+    ...incomingPlayer,
+    verified: z.literal(true),
+    reason: lifecycleReason,
   }),
   z.object({
     action: z.literal("announce"),
@@ -172,6 +222,11 @@ const OPERATION: Record<Command["action"], Parameters<typeof actor>[0]> = {
   complete: "tournaments",
   rerun: "tournaments",
   podium: "tournaments",
+  // Main admins only; run() checks that again (it is exported).
+  step_back: "tournaments",
+  roster_add: "tournaments",
+  roster_remove: "tournaments",
+  roster_swap: "tournaments",
   remove_photo: "tournaments",
   delete_tournament: "delete",
   restore_tournament: "delete",
@@ -359,9 +414,9 @@ export async function execute(raw: unknown, resolve = actor) {
   if (!parsed.success)
     throw new HttpError(
       400,
-      parsed.error.issues.some((issue) => issue.message === AUDIT_TEXT_ERROR)
-        ? AUDIT_TEXT_ERROR
-        : "Check the details and try again.",
+      parsed.error.issues.find((issue) =>
+        [AUDIT_TEXT_ERROR, PLAYOFF_TEXT_ERROR].includes(issue.message),
+      )?.message ?? "Check the details and try again.",
     );
   const c = parsed.data;
   const scope = "tournament" in c ? c.tournament : "*";
@@ -417,6 +472,156 @@ export async function run(user: Who, c: Command) {
         Entrant[]
       >`select p.id,p.gaming_name as name from application a join player p on p.id=a.player_id
         where a.tournament_id=${tournamentId} and a.status='approved' and a.deleted_at is null and p.deleted_at is null order by a.created_at,a.id`;
+    /** Main-admin-only lifecycle decisions (also enforced here: run() is exported). */
+    const requireMainAdmin = (what: string) => {
+      if (!canReviewRegistration(user))
+        throw new HttpError(403, `Only main admins can ${what}.`);
+    };
+    const leagueResults = async () =>
+      (
+        await tx`select home,away,home_score,away_score from fixture
+          where tournament_id=${tournamentId} and stage='league' and away is not null and home_score is not null`
+      ).map((f) => ({
+        home: f.home as string,
+        away: f.away as string,
+        homeScore: f.home_score as number,
+        awayScore: f.away_score as number,
+      }));
+    /**
+     * One podium rule for every format (C3/C4):
+     * - League + Knockout: places go to the confirmed Top N qualifiers.
+     * - League only: places follow the final table (#1, #2, #3).
+     * - Knockout only: any approved player.
+     * A main admin may break the default rule with `override` and a reason.
+     * `final`: the tournament is (or becomes) completed, so 1st, 2nd and 3rd
+     * are all required (fewer only when fewer players took part).
+     */
+    const checkPodium = async (
+      places: (string | null)[],
+      override: boolean | undefined,
+      reason: string | undefined,
+      final: boolean,
+    ) => {
+      const ids = places.filter((p): p is string => !!p);
+      if (new Set(ids).size !== ids.length)
+        throw new HttpError(400, "A player can only take one place.");
+      if (ids.length && !places[0])
+        throw new HttpError(400, "Choose the champion first.");
+      const field = await approved();
+      const pool = field.map((p) => p.id);
+      if (ids.some((id) => !pool.includes(id)))
+        throw new HttpError(400, "Only approved players can be placed.");
+      const required = Math.min(3, pool.length);
+      if (final && places.slice(0, required).some((p) => !p))
+        throw new HttpError(
+          400,
+          required === 3
+            ? "Set 1st, 2nd and 3rd: a finished tournament needs all three places."
+            : `Set the first ${required} places: a finished tournament needs every place its players can fill.`,
+        );
+      if (override) {
+        requireMainAdmin("override final positions");
+        if (!reason)
+          throw new HttpError(400, "Give a reason for the override.");
+      }
+      let proposed: (string | null)[] | null = null;
+      let outsideRule = false;
+      if (T.format === "league" && T.knockout) {
+        const qualified = (
+          await tx`select player_id from qualification where tournament_id=${tournamentId}`
+        ).map((r) => r.player_id as string);
+        outsideRule = ids.some((id) => !qualified.includes(id));
+        if (outsideRule && !override)
+          throw new HttpError(
+            400,
+            `Only the Top ${T.qualifiers} qualifiers can take a place. A main admin can turn on "Override with non-qualifier" and give a reason.`,
+          );
+      } else if (T.format === "league") {
+        const table = standings(field, await leagueResults());
+        proposed = [0, 1, 2].map((i) => table[i]?.id ?? null);
+        outsideRule = places.some((p, i) => (p ?? null) !== proposed![i]);
+        if (outsideRule && !override)
+          throw new HttpError(
+            400,
+            'These places differ from the final league table. A main admin can turn on "Override standings order" and give a reason.',
+          );
+      }
+      return { proposed, overridden: !!override && outsideRule };
+    };
+    /** Scored league matches for one player in this tournament. */
+    const scoredFor = async (playerId: string) =>
+      (
+        await tx<{ n: number }[]>`select count(*)::int as n from fixture
+          where tournament_id=${tournamentId} and (home=${playerId} or away=${playerId}) and home_score is not null`
+      )[0].n;
+    /** The approved entry of a player who is in this league right now. */
+    const activeEntry = async (playerId: string) => {
+      const [a] =
+        await tx`select a.*,p.gaming_name from application a join player p on p.id=a.player_id
+          where a.tournament_id=${tournamentId} and a.player_id=${playerId}
+            and a.status='approved' and a.deleted_at is null and p.deleted_at is null for update of a`;
+      if (!a)
+        throw new HttpError(
+          404,
+          "That player isn't an approved player in this tournament. Refresh and try again.",
+        );
+      const [held] =
+        await tx`select 1 from qualification where tournament_id=${tournamentId} and player_id=${playerId}
+          union all select 1 from podium where tournament_id=${tournamentId} and player_id=${playerId}`;
+      if (held)
+        throw new HttpError(409, "Clear this player's final position first.");
+      return a;
+    };
+    /** A player joining mid-league: not already in it, not a removed record. */
+    const incoming = async (playerId?: string, code?: string) => {
+      if (!!playerId === !!code)
+        throw new HttpError(400, "Choose one player: an entry or an XG ID.");
+      let p;
+      if (playerId)
+        [p] =
+          await tx`select id,gaming_name,deleted_at from player where id=${playerId}`;
+      else {
+        const no = codeNumber(code!);
+        if (no === null)
+          throw new HttpError(400, "Enter an XG ID like XG-0042.");
+        [p] =
+          await tx`select id,gaming_name,deleted_at from player where public_no=${no}`;
+      }
+      if (!p) throw new HttpError(404, "No player with that XG ID.");
+      if (p.deleted_at)
+        throw new HttpError(409, "A removed player record can't be added.");
+      const [a] =
+        await tx`select * from application where tournament_id=${tournamentId} and player_id=${p.id} for update`;
+      if (a && a.status === "approved" && !a.deleted_at)
+        throw new HttpError(
+          409,
+          `${p.gaming_name} is already playing in this tournament.`,
+        );
+      const [busy] =
+        await tx`select 1 from fixture where tournament_id=${tournamentId} and (home=${p.id} or away=${p.id}) limit 1`;
+      if (busy)
+        throw new HttpError(
+          409,
+          `${p.gaming_name} already has fixtures in this tournament.`,
+        );
+      // Approve their entry (re-using an earlier one: one entry per player).
+      if (a)
+        await tx`update application set status='approved',deleted_at=null,verified_at=now(),revision=revision+1 where id=${a.id}`;
+      else
+        await tx`insert into application(tournament_id,player_id,status,verified_at) values(${tournamentId},${p.id},'approved',now())`;
+      return { id: p.id as string, name: p.gaming_name as string };
+    };
+    const midLeague = () => {
+      requireMainAdmin("change players after fixtures exist");
+      if (T.status !== "league")
+        throw new HttpError(
+          409,
+          "Players can only change mid-league while the league is running.",
+        );
+    };
+    /** Withdraws an entry: kept for the record, no longer in the tournament. */
+    const withdraw = (applicationId: string) =>
+      tx`update application set deleted_at=now(),status='withdrawn',revision=revision+1 where id=${applicationId}`;
 
     if (c.action === "create") {
       const { format, knockout } = storedFormat(c.format);
@@ -497,14 +702,14 @@ export async function run(user: Who, c: Command) {
           409,
           "Final positions are recorded once the league or knockout is over.",
         );
-      const ids = c.places.filter((p): p is string => !!p);
-      if (new Set(ids).size !== ids.length)
-        throw new HttpError(400, "A player can only take one place.");
-      if (ids.length && !c.places[0])
-        throw new HttpError(400, "Choose the champion first.");
-      const ok = (await approved()).map((p) => p.id);
-      if (ids.some((id) => !ok.includes(id)))
-        throw new HttpError(400, "Only approved players can be placed.");
+      // Saved during the knockout, a podium is a draft: nothing public shows it
+      // until the tournament is completed. A finished one must stay complete.
+      const { overridden } = await checkPodium(
+        c.places,
+        c.override,
+        c.reason,
+        T.status === "completed",
+      );
       before = {
         places: (
           await tx`select place,player_id from podium where tournament_id=${tournamentId} order by place`
@@ -516,8 +721,13 @@ export async function run(user: Who, c: Command) {
           await tx`insert into podium(tournament_id,place,player_id) values(${tournamentId},${i + 1},${c.places[i]})`;
       const n = await Promise.all(c.places.map((p) => (p ? names([p]) : "—")));
       affected = `1st ${n[0]} · 2nd ${n[1]} · 3rd ${n[2]}`;
-      after = { places: c.places };
-      summary = "Saved final positions";
+      after = {
+        places: c.places,
+        ...(overridden ? { override: true, reason: c.reason } : {}),
+      };
+      summary = overridden
+        ? "Saved final positions (main-admin override)"
+        : "Saved final positions";
     } else if (c.action === "delete_tournament") {
       if (user.role !== "admin")
         throw new HttpError(403, "Only admins can delete a tournament.");
@@ -562,10 +772,26 @@ export async function run(user: Who, c: Command) {
         c.legs !== T.legs ||
         (c.perPlayer ?? null) !== (T.opponents ?? null) ||
         c.qualifiers !== T.qualifiers;
-      if (structural && !fieldOpen)
+      // Name, season, publishing, dates, fee, prize and description stay
+      // editable in every status. The format only before any fixture exists.
+      const [{ n: fixtureCount }] = await tx<
+        { n: number }[]
+      >`select count(*)::int as n from fixture where tournament_id=${tournamentId}`;
+      if (structural && (!fieldOpen || fixtureCount > 0))
         throw new HttpError(
           409,
           "Format settings are locked once fixtures exist. Reset fixtures to change them.",
+        );
+      // The registration deadline is a registration setting: fixed once live.
+      const minute = (v: unknown) =>
+        v ? Math.floor(new Date(v as string).getTime() / 60_000) : null;
+      if (
+        !fieldOpen &&
+        minute(c.registrationCloses) !== minute(T.registration_closes)
+      )
+        throw new HttpError(
+          409,
+          "Registration settings are locked once the tournament is live.",
         );
       before = {
         name: auditText(tournamentLabel(T as never)),
@@ -765,7 +991,10 @@ export async function run(user: Who, c: Command) {
       summary = `Confirmed Top ${T.qualifiers} for the knockout (eFootball app)`;
       after = {
         qualified: top.map((p) => p.id),
-        evidence: auditText(c.evidence ?? null),
+        ...(c.playoffWinners?.length
+          ? { playoffWinners: c.playoffWinners }
+          : {}),
+        evidence: playoffText(c.evidence ?? null),
       };
     } else if (c.action === "start") {
       if (T.format !== "knockout" || T.status !== "locked")
@@ -788,35 +1017,36 @@ export async function run(user: Who, c: Command) {
           );
       } else if (T.status !== "knockout")
         throw new HttpError(409, "Nothing to finish yet.");
+      if (!(T.format === "league" && !T.knockout)) {
+        // Knockout formats: 1st, 2nd and 3rd are recorded first (C3). Fewer
+        // only when fewer players took part.
+        const required = Math.min(3, (await approved()).length);
+        const saved = (
+          await tx`select place from podium where tournament_id=${tournamentId}`
+        ).map((r) => r.place as number);
+        if ([1, 2, 3].slice(0, required).some((p) => !saved.includes(p)))
+          throw new HttpError(
+            409,
+            "Record 1st, 2nd and 3rd in Standings & Podium before marking the tournament completed.",
+          );
+      }
       await tx`update tournament set status='completed',revision=revision+1 where id=${tournamentId}`;
       summary = "Marked tournament completed";
       // League only: the final table is only a PROPOSAL. Official placements
       // need the organizer's explicit confirmation (XG-009).
       if (T.format === "league" && !T.knockout) {
-        const league =
-          await tx`select home,away,home_score,away_score from fixture where tournament_id=${tournamentId} and stage='league' and away is not null`;
-        const table = standings(
-          await approved(),
-          league.map((f) => ({
-            home: f.home,
-            away: f.away,
-            homeScore: f.home_score,
-            awayScore: f.away_score,
-          })),
-        );
-        const proposed = [0, 1, 2].map((i) => table[i]?.id ?? null);
         const confirmed = c.podium;
         if (!confirmed || !confirmed[0])
           throw new HttpError(
             400,
             "Confirm the final positions (1st, 2nd, 3rd) to finish the league.",
           );
-        const ids = confirmed.filter((p): p is string => !!p);
-        if (new Set(ids).size !== ids.length)
-          throw new HttpError(400, "A player can only take one place.");
-        const ok = table.map((r) => r.id);
-        if (ids.some((id) => !ok.includes(id)))
-          throw new HttpError(400, "Only approved players can be placed.");
+        const { proposed, overridden } = await checkPodium(
+          confirmed,
+          c.override,
+          c.reason,
+          true,
+        );
         await tx`delete from podium where tournament_id=${tournamentId}`;
         for (let i = 0; i < 3; i++)
           if (confirmed[i])
@@ -829,9 +1059,134 @@ export async function run(user: Who, c: Command) {
         after = {
           confirmed,
           proposed,
-          sameAsTable: proposed.every((p, i) => p === (confirmed[i] ?? null)),
+          sameAsTable: proposed!.every((p, i) => p === (confirmed[i] ?? null)),
+          ...(overridden ? { override: true, reason: c.reason } : {}),
         };
+        if (overridden)
+          summary =
+            "Finished league and confirmed final positions (main-admin override of the table order)";
       }
+    } else if (c.action === "step_back") {
+      requireMainAdmin("step a tournament back a stage");
+      if (T.status !== c.from)
+        throw new HttpError(
+          409,
+          "This tournament moved on meanwhile. Refresh and try again.",
+        );
+      const leagueOnly = T.format === "league" && !T.knockout;
+      const podiumNow = (
+        await tx`select place,player_id from podium where tournament_id=${tournamentId} order by place`
+      ).map((r) => ({ place: r.place, player: r.player_id }));
+      let to: "knockout" | "league";
+      if (c.from === "completed") {
+        // Public trophies hide again at once: every public reader needs 'completed'.
+        to = leagueOnly ? "league" : "knockout";
+        if (leagueOnly) {
+          // League only: positions are confirmed again when the league is
+          // finished again. The old ones stay in this audit row.
+          before = { status: T.status, podium: podiumNow };
+          await tx`delete from podium where tournament_id=${tournamentId}`;
+        } else before = { status: T.status };
+      } else {
+        if (!(T.format === "league" && T.knockout))
+          throw new HttpError(
+            409,
+            "Only a League + Knockout tournament can step back from the knockout to the league.",
+          );
+        to = "league";
+        // The Top N and any draft podium were built on the old table: both are
+        // cleared (kept in this audit row) and confirmed again later.
+        const qualifiedNow = (
+          await tx`select player_id from qualification where tournament_id=${tournamentId} order by rank`
+        ).map((r) => r.player_id);
+        before = {
+          status: T.status,
+          qualified: qualifiedNow,
+          podium: podiumNow,
+        };
+        await tx`delete from qualification where tournament_id=${tournamentId}`;
+        await tx`delete from podium where tournament_id=${tournamentId}`;
+      }
+      await tx`update tournament set status=${to},revision=revision+1 where id=${tournamentId}`;
+      const label = { completed: "Completed", knockout: "Knockout", league: "League" };
+      summary = `Stepped back: ${label[c.from]} → ${label[to]}`;
+      after = { status: to, reason: c.reason };
+    } else if (c.action === "roster_add") {
+      midLeague();
+      if (T.opponents !== null)
+        throw new HttpError(
+          409,
+          "This league uses a fixed number of matches per player, so a late entry can't get a fair schedule. Use Swap / Replace player instead.",
+        );
+      const field = (await approved()).map((p) => p.id);
+      const existing =
+        await tx`select round,slot,home,away from fixture where tournament_id=${tournamentId} and stage='league'`;
+      const p = await incoming(c.playerId, c.code);
+      const added = lateEntryFixtures(
+        p.id,
+        field,
+        existing.map((f) => ({
+          round: f.round,
+          slot: f.slot,
+          home: f.home,
+          away: f.away,
+        })),
+        T.legs,
+      );
+      for (const f of added)
+        await tx`insert into fixture(tournament_id,stage,round,slot,home,away) values(${tournamentId},'league',${f.round},${f.slot},${f.home},${f.away})`;
+      affected = p.name;
+      summary = `Added player mid-league (${added.length} new fixtures)`;
+      after = { player: p.id, fixtures: added.length, reason: c.reason };
+    } else if (c.action === "roster_remove") {
+      midLeague();
+      const a = await activeEntry(c.playerId);
+      const scored = await scoredFor(c.playerId);
+      if (scored > 0)
+        throw new HttpError(
+          409,
+          `${a.gaming_name} already has ${scored} scored ${scored === 1 ? "match" : "matches"}. Removing them would rewrite results, so use Swap / Replace player instead.`,
+        );
+      const left = (await approved()).length - 1;
+      if (left < 2)
+        throw new HttpError(409, "A league needs at least two players.");
+      if (T.knockout && T.qualifiers >= left)
+        throw new HttpError(
+          409,
+          `Top ${T.qualifiers} needs more than ${T.qualifiers} players, so nobody else can leave. Use Swap / Replace player instead.`,
+        );
+      // Same transaction: the entry and every one of their (unplayed) fixtures
+      // go together, so no fixture ever points at a non-player.
+      const gone =
+        await tx`delete from fixture where tournament_id=${tournamentId} and (home=${c.playerId} or away=${c.playerId}) returning id`;
+      await withdraw(a.id);
+      affected = a.gaming_name;
+      summary = `Removed player mid-league (${gone.length} unplayed fixtures deleted)`;
+      before = { status: "approved", fixtures: gone.length };
+      after = { status: "removed", reason: c.reason };
+    } else if (c.action === "roster_swap") {
+      midLeague();
+      const a = await activeEntry(c.out);
+      const scored = await scoredFor(c.out);
+      // Never the player leaving: they are still approved here, so refused.
+      const p = await incoming(c.playerId, c.code);
+      // The newcomer takes over the whole slot: every fixture of the player
+      // leaving, played or not. Results stay attached to the slot, so the
+      // table, the Top N and every fixture keep pointing at approved players.
+      const home =
+        await tx`update fixture set home=${p.id},revision=revision+1 where tournament_id=${tournamentId} and home=${c.out} returning id`;
+      const away =
+        await tx`update fixture set away=${p.id},revision=revision+1 where tournament_id=${tournamentId} and away=${c.out} returning id`;
+      await withdraw(a.id);
+      affected = `${a.gaming_name} → ${p.name}`;
+      summary = "Replaced player mid-league (slot transferred)";
+      before = { player: c.out };
+      after = {
+        player: p.id,
+        fixtures: home.length + away.length,
+        scoredTransferred: scored,
+        reason: c.reason,
+      };
     } else if (c.action === "announce") {
       const [row] =
         await tx`insert into announcement(tournament_id,title,message,published) values(${tournamentId},${c.title},${c.message},true) returning id`;

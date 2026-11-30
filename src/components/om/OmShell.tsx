@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import {
   Activity,
@@ -76,6 +76,14 @@ export default function OmShell({
 }) {
   const [menu, setMenu] = useState(false);
   const { user, work, open } = om;
+  // An admin scrolled down to a form never misses a page-level error: bring
+  // the alert into view and move focus to it (screen readers announce it).
+  const alertRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!om.error || !alertRef.current) return;
+    alertRef.current.scrollIntoView({ block: "center", behavior: "smooth" });
+    alertRef.current.focus({ preventScroll: true });
+  }, [om.error]);
   const admin = user?.role === "admin";
   const sections = visibleSections(user);
 
@@ -254,7 +262,12 @@ export default function OmShell({
         <div className={s.content}>
           {!user && !om.error && <p className="notice">Loading…</p>}
           {om.error && (
-            <div role="alert" className="notice text-amber-200 mb-6">
+            <div
+              ref={alertRef}
+              tabIndex={-1}
+              role="alert"
+              className="notice text-amber-200 mb-6"
+            >
               {om.signedOut ? (
                 <>
                   Your organizer session has ended. Sign in with Discord to

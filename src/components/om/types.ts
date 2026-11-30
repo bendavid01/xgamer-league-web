@@ -119,6 +119,8 @@ export type Workspace = {
     name: string;
     pts: number;
     gd: number;
+    /** Goals scored: the third tie-break after points and goal difference. */
+    gf: number;
     played: number;
     won: number;
     drawn: number;
@@ -137,6 +139,11 @@ export type Workspace = {
 export type Act = (
   value: Record<string, unknown>,
   done?: string,
+  /**
+   * `onError`: show a refusal beside the form that sent it instead of in the
+   * page-top alert (a signed-out session still goes to the top alert).
+   */
+  options?: { onError?: (message: string) => void },
 ) => Promise<boolean>;
 
 /** Competitions that run in seasons, with the season numbers already used. */

@@ -172,6 +172,12 @@ export function compute(
   qualified: { tournament_id: string; player_id: string }[],
   mode: TeamDisplay = teamDisplay(),
 ) {
+  // Placements count only once a tournament is completed (C5): a podium saved
+  // during the knockout is a draft and never reaches titles or the ranking.
+  const finished = new Set(
+    tournaments.filter((t) => t.status === "completed").map((t) => t.id),
+  );
+  podium = podium.filter((p) => finished.has(p.tournament_id));
   const order = new Map(tournaments.map((t, i) => [t.id, i]));
   const teamAt = new Map(
     entries.map((e) => [`${e.tournament_id}:${e.id}`, e.entry_team ?? null]),

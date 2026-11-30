@@ -123,7 +123,7 @@ export function useOm() {
   /** Switch section; any open tournament is closed, as on the original home. */
   const go = (sec: Section) => show(sec, null);
 
-  const act: Act = async (value, done) => {
+  const act: Act = async (value, done, options) => {
     setBusy(true);
     setError("");
     setNotice("");
@@ -165,7 +165,11 @@ export function useOm() {
       else if (done) setNotice(done);
       return true;
     } catch (e) {
-      fail(e);
+      // Inline: the form that failed shows it. A signed-out session always
+      // uses the page-top alert, which offers Discord sign-in again.
+      if (options?.onError && !(e instanceof ApiError && e.status === 401))
+        options.onError((e as Error).message);
+      else fail(e);
       return false;
     } finally {
       setBusy(false);

@@ -114,7 +114,8 @@ export const getTournament = cache(async (id: string) => {
     ).map((q) => q.player_id);
     const podiumRows = await sql<
       { place: number; player_id: string }[]
-    >`select place,player_id from podium where tournament_id=${id}`;
+    >`select po.place,po.player_id from podium po join tournament t on t.id=po.tournament_id
+      where po.tournament_id=${id} and t.status='completed'`; // official only once completed (C5)
     const podium = [1, 2, 3].map(
       (n) => podiumRows.find((r) => r.place === n)?.player_id ?? null,
     );

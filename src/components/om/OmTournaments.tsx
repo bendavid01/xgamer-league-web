@@ -386,7 +386,7 @@ function nextStep(
     case "knockout":
       return admin
         ? {
-            text: "Record the final positions, then mark the tournament completed.",
+            text: "Record 1st, 2nd and 3rd (they stay private until completed), then mark the tournament completed.",
             tab: "standings",
           }
         : null;
