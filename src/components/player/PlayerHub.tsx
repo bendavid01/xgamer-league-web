@@ -14,6 +14,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { PlayerName } from "@/components/PlayerName";
+import { LEAGUE_WINNER } from "@/lib/labels";
 import type { PlayerHubData } from "@/lib/player-account";
 import s from "./player.module.css";
 
@@ -178,6 +179,7 @@ function Overview({
 }) {
   const p = data.player;
   const t = data.career?.totals;
+  const h = data.career?.trophies;
   const active = data.entries.filter((e) => e.tournamentStatus !== "completed");
   const recent = data.pastMatches.slice(0, 3);
   return (
@@ -204,6 +206,24 @@ function Overview({
             ["Wins", t?.won ?? 0],
             ["Win rate", `${t?.winRate ?? 0}%`],
             ["Goals", t?.gf ?? 0],
+          ] as const
+        ).map(([label, value]) => (
+          <div key={label} className={s.stat}>
+            <span className={s.statLabel}>{label}</span>
+            <span className={s.statValue}>{value}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* Honours from completed tournaments. Champion counts cup titles only;
+          League Winner is a separate honour, never added to them. */}
+      <div className={s.stats} role="group" aria-label="Honours">
+        {(
+          [
+            ["Champion", h?.gold ?? 0],
+            ["Runner-up", h?.silver ?? 0],
+            ["3rd Place", h?.bronze ?? 0],
+            [LEAGUE_WINNER, h?.leagueWinner ?? 0],
           ] as const
         ).map(([label, value]) => (
           <div key={label} className={s.stat}>

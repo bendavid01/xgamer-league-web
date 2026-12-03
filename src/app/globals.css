@@ -3498,3 +3498,178 @@ a:hover .champ-chev, a:focus-visible .champ-chev { transform: translateX(3px); c
     width: 100%;
   }
 }
+
+/* Knockout stage (public): League Winner, Top N, declared matchups; finished
+   League + Knockout seasons show the cup podium and the League Winner side by side. */
+.ko-board {
+  display: grid;
+  gap: 16px;
+  padding: 18px;
+  border-radius: 18px;
+  border: 1px solid #1f2a3a;
+  background: linear-gradient(160deg, #0f1724 0%, #0b1119 70%);
+  min-width: 0;
+}
+.ko-board-compact {
+  gap: 12px;
+  padding: 14px 16px;
+  margin-top: 10px;
+  font-size: 14px;
+}
+.ko-block { display: grid; gap: 8px; min-width: 0; }
+.ko-label {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #94a3b8;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ko-label-icon { width: 14px; height: 14px; color: var(--xg-cyan); }
+.ko-league-winner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(250, 204, 21, 0.45);
+  background: rgba(250, 204, 21, 0.07);
+}
+.ko-crown { width: 20px; height: 20px; color: #facc15; flex: none; }
+.ko-league-winner .ko-label { color: #fde68a; }
+.ko-winner-name { font-weight: 800; color: #fff; overflow-wrap: anywhere; }
+.ko-qualified {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ko-qualified li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 10px 4px 4px;
+  border-radius: 999px;
+  border: 1px solid #263244;
+  background: #0b1220;
+  overflow-wrap: anywhere;
+}
+.ko-seed {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #06101a;
+  background: var(--xg-cyan);
+  flex: none;
+}
+.ko-matchups { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.ko-matchups li {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid #263244;
+  background: #0b1220;
+  min-width: 0;
+}
+.ko-stage { font-size: 12px; font-weight: 800; color: #c4b5fd; }
+.ko-pair {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  font-weight: 700;
+  color: #f1f5f9;
+  overflow-wrap: anywhere;
+}
+.ko-vs { font-size: 12px; font-weight: 600; color: #64748b; }
+.ko-empty { margin: 0; color: #94a3b8; font-style: italic; }
+.ko-honours {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+}
+@media (max-width: 720px) {
+  .ko-honours { grid-template-columns: minmax(0, 1fr); }
+}
+.ko-honour {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  padding: 18px;
+  border-radius: 18px;
+  border: 1px solid #334155;
+  background: #0b1118;
+  min-width: 0;
+}
+.ko-honour-league {
+  border-color: rgba(250, 204, 21, 0.45);
+  background: linear-gradient(160deg, rgba(250, 204, 21, 0.08), #0b1118 70%);
+}
+.ko-honour-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  color: #fff;
+}
+.ko-honour-title svg { width: 20px; height: 20px; color: #facc15; }
+.ko-honour-note { margin: -6px 0 0; font-size: 13px; color: #94a3b8; }
+.ko-cup {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ko-cup-place {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid #263244;
+  background: #0d1522;
+  min-width: 0;
+}
+.ko-cup-1 { border-color: rgba(250, 204, 21, 0.55); }
+.ko-cup-icon { width: 20px; height: 20px; color: #cbd5e1; }
+.ko-cup-1 .ko-cup-icon { color: #facc15; }
+.ko-cup-3 .ko-cup-icon { color: #d97706; }
+.ko-cup-name { font-size: 18px; font-weight: 800; color: #fff; overflow-wrap: anywhere; }
+/* A homepage tile with its knockout board below it. */
+.xg-tiles > li:has(.ko-board) { display: flex; flex-direction: column; }
+.xg-tiles > li:has(.ko-board) .xg-tile { height: auto; }
+/* Player profile: four honours, the League Winner kept apart from cup titles. */
+.trophy-cabinet { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 560px) { .trophy-cabinet { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.trophy-won.trophy-league { border-color: rgba(34, 211, 238, 0.55); color: var(--xg-cyan); box-shadow: 0 0 40px -16px rgba(34, 211, 238, 0.7); }
+.place-league { background: linear-gradient(135deg, #22d3ee, #0891b2); color: #04121a; }
+/* OM knockout matchups list */
+.om-matchup { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 12px; border-radius: 12px; border: 1px solid #1f2a3a; background: #0b1220; }
+.om-matchup-text { min-width: 0; flex: 1 1 220px; overflow-wrap: anywhere; }
+.om-matchup-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.om-matchup-pill { display: inline-block; margin-left: 4px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; color: #a7f3d0; background: rgba(16, 185, 129, 0.14); }
+.om-matchup-pill[data-tone="pending"] { color: #fde68a; background: rgba(250, 204, 21, 0.14); }
+.om-matchup-waiting { background: rgba(250, 204, 21, 0.14); color: #fde68a; text-transform: none; }
+/* OM Final positions: saved summary card */
+.om-saved-badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 800; color: #052e1b; background: #4ade80; }
+.om-saved-banner { color: #bbf7d0; border-color: rgba(74, 222, 128, 0.45); background: rgba(74, 222, 128, 0.08); }
+.om-positions { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); margin: 0; }
+.om-positions > div { padding: 12px 14px; border-radius: 12px; border: 1px solid #1f2a3a; background: #0b1220; min-width: 0; }
+.om-positions dt { font-size: 12px; color: #94a3b8; }
+.om-positions dd { margin: 2px 0 0; font-weight: 800; color: #f1f5f9; overflow-wrap: anywhere; }

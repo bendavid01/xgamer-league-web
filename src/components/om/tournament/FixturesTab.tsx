@@ -4,6 +4,7 @@ import { cutoffTie, levelOnTable } from "@/lib/tournament";
 import { fieldOpenFor } from "../labels";
 import type { Act, Match, Workspace } from "../types";
 import { InlineError, ReasonField, reasonOk, useInlineAct } from "./inline";
+import MatchupsPanel from "./MatchupsPanel";
 import s from "../om.module.css";
 
 type Row = Workspace["standings"][number];
@@ -29,6 +30,14 @@ export default function FixturesTab({
   const [picked, setPicked] = useState<View | null>(null);
   // Refusals for the stage buttons, shown right under them.
   const stage = useInlineAct(act);
+  // Knockout matchups: main admins, and coordinators with results access
+  // (who propose; a main admin approves).
+  const matchups =
+    (admin || data.user.operations.includes("results")) &&
+    (t.format === "knockout" || t.knockout) &&
+    ["knockout", "completed"].includes(t.status) ? (
+      <MatchupsPanel data={data} act={act} names={names} />
+    ) : null;
   const anyScore = data.fixtures.some((f) => f.home_score !== null);
   const allScored =
     data.fixtures.length > 0 &&
@@ -63,40 +72,43 @@ export default function FixturesTab({
 
   if (t.format === "knockout")
     return (
-      <section className="panel p-4 md:p-7 space-y-4">
-        <h3 className="text-xl font-bold">
-          Knockout (played in the eFootball app)
-        </h3>
-        <p className="text-slate-400">
-          Approved players play the knockout in the app. Use these to keep the
-          website status right.
-        </p>
-        {missingIds.length > 0 && (
-          <p className="notice text-amber-200">
-            Reminder — no eFootball ID yet for: {missingIds.join(", ")}.
+      <div className="space-y-6">
+        <section className="panel p-4 md:p-7 space-y-4">
+          <h3 className="text-xl font-bold">
+            Knockout (played in the eFootball app)
+          </h3>
+          <p className="text-slate-400">
+            Approved players play the knockout in the app. Use these to keep the
+            website status right.
           </p>
-        )}
-        <div className="flex flex-wrap gap-3">
-          {t.status === "locked" && (
-            <button
-              className="button-primary"
-              onClick={() =>
-                void stage.run({ action: "start" }, "Knockout started.")
-              }
-            >
-              Start knockout
-            </button>
-          )}
-          {t.status === "knockout" && complete}
-          {["draft", "open"].includes(t.status) && (
-            <p className="text-sm text-slate-400">
-              Close registration first (Setup & Announcements).
+          {missingIds.length > 0 && (
+            <p className="notice text-amber-200">
+              Reminder — no eFootball ID yet for: {missingIds.join(", ")}.
             </p>
           )}
-        </div>
-        <InlineError message={stage.error} />
-        {admin && <StepBack t={t} act={act} />}
-      </section>
+          <div className="flex flex-wrap gap-3">
+            {t.status === "locked" && (
+              <button
+                className="button-primary"
+                onClick={() =>
+                  void stage.run({ action: "start" }, "Knockout started.")
+                }
+              >
+                Start knockout
+              </button>
+            )}
+            {t.status === "knockout" && complete}
+            {["draft", "open"].includes(t.status) && (
+              <p className="text-sm text-slate-400">
+                Close registration first (Setup & Announcements).
+              </p>
+            )}
+          </div>
+          <InlineError message={stage.error} />
+          {admin && <StepBack t={t} act={act} />}
+        </section>
+        {matchups}
+      </div>
     );
 
   const rounds = new Map<number, Match[]>();
@@ -222,8 +234,8 @@ export default function FixturesTab({
               )}
               {tie && (
                 <span className="text-sm text-amber-200 self-center">
-                  Players are tied at the Top {t.qualifiers} cutoff. Settle
-                  the playoff below.
+                  Players are tied at the Top {t.qualifiers} cutoff. Settle the
+                  playoff below.
                 </span>
               )}
             </div>
@@ -240,6 +252,7 @@ export default function FixturesTab({
           <StepBack t={t} act={act} />
         </section>
       )}
+      {matchups}
       {data.fixtures.length === 0 ? (
         <p className="notice">Fixtures appear here after they are generated.</p>
       ) : (
@@ -324,8 +337,7 @@ function TieBox({
   const [winners, setWinners] = useState<string[]>([]);
   const [evidence, setEvidence] = useState("");
   const through = data.standings.slice(0, tie.start);
-  const ready =
-    winners.length === tie.needed && evidence.trim().length >= 10;
+  const ready = winners.length === tie.needed && evidence.trim().length >= 10;
   const toggle = (id: string, on: boolean) =>
     setWinners((now) => (on ? [...now, id] : now.filter((x) => x !== id)));
   // Table order among the winners, so their ranks follow the league table.
@@ -352,9 +364,11 @@ function TieBox({
         Tie at the Top {t.qualifiers} cutoff
       </h4>
       <p className="text-slate-400 text-sm">
-        These {tie.tied.length} players are level on points, goal difference
-        and goals scored. Play a playoff, then pick the{" "}
-        {tie.needed === 1 ? "winner who qualifies" : `${tie.needed} winners who qualify`}
+        These {tie.tied.length} players are level on points, goal difference and
+        goals scored. Play a playoff, then pick the{" "}
+        {tie.needed === 1
+          ? "winner who qualifies"
+          : `${tie.needed} winners who qualify`}
         .
         {through.length > 0 &&
           ` Already through: ${through.map((p) => p.name).join(", ")}.`}
@@ -429,13 +443,16 @@ function StepBack({ t, act }: { t: Workspace["tournament"]; act: Act }) {
   const [reason, setReason] = useState("");
   const leagueOnly = t.format === "league" && !t.knockout;
   const leagueKnockout = t.format === "league" && t.knockout;
-  if (!(t.status === "completed" || (t.status === "knockout" && leagueKnockout)))
+  if (!(
+    t.status === "completed" ||
+    (t.status === "knockout" && leagueKnockout)
+  ))
     return null;
   const from = t.status;
   const to = from === "completed" && !leagueOnly ? "knockout" : "league";
   const effect =
     from === "knockout"
-      ? `League scores can be edited again. The confirmed Top ${t.qualifiers} is cleared and must be confirmed again after fixing scores. Any draft final positions are cleared too. Both stay in the activity log.`
+      ? `League scores can be edited again. The confirmed Top ${t.qualifiers} is cleared and must be confirmed again after fixing scores. Any draft final positions and all knockout matchups are deleted too. All of it stays in the activity log.`
       : leagueOnly
         ? "League scores can be edited again. Public trophies and final positions hide at once. The confirmed 1st, 2nd and 3rd are cleared (they stay in the activity log); you confirm them again when you finish the league."
         : "Final positions can be corrected. Public trophies and final positions hide at once until you mark the tournament completed again. The saved positions stay as a draft.";
@@ -667,8 +684,8 @@ function FinishLeague({
     >
       <h3 className="text-xl font-bold">Confirm final positions</h3>
       <p className="text-slate-400 text-sm">
-        Filled in from the final league table (#1, #2, #3). Nothing is
-        published until you confirm, and confirming is logged.
+        Filled in from the final league table (#1, #2, #3). Nothing is published
+        until you confirm, and confirming is logged.
       </p>
       {tie && (
         <p className="notice text-amber-200">
@@ -692,32 +709,34 @@ function FinishLeague({
         Override standings order (main admin, needs a reason)
       </label>
       <div className="grid gap-4 md:grid-cols-3">
-        {["1st — Champion", "2nd — Runner-up", "3rd"].map((label, i) => (
-          <label className="block" key={label}>
-            {label}
-            <select
-              className="control-input"
-              value={places[i]}
-              disabled={!override}
-              onChange={(e) => {
-                const next = [...places];
-                next[i] = e.target.value;
-                setPlaces(next);
-              }}
-            >
-              <option value="">— Not set —</option>
-              {table.map((r, j) => (
-                <option
-                  key={r.id}
-                  value={r.id}
-                  disabled={places.includes(r.id) && places[i] !== r.id}
-                >
-                  {j + 1}. {r.name} ({r.pts} pts)
-                </option>
-              ))}
-            </select>
-          </label>
-        ))}
+        {["1st — Champion", "2nd — Runner-up", "3rd — 3rd Place"].map(
+          (label, i) => (
+            <label className="block" key={label}>
+              {label}
+              <select
+                className="control-input"
+                value={places[i]}
+                disabled={!override}
+                onChange={(e) => {
+                  const next = [...places];
+                  next[i] = e.target.value;
+                  setPlaces(next);
+                }}
+              >
+                <option value="">— Not set —</option>
+                {table.map((r, j) => (
+                  <option
+                    key={r.id}
+                    value={r.id}
+                    disabled={places.includes(r.id) && places[i] !== r.id}
+                  >
+                    {j + 1}. {r.name} ({r.pts} pts)
+                  </option>
+                ))}
+              </select>
+            </label>
+          ),
+        )}
       </div>
       {changed && (
         <ReasonField
@@ -728,8 +747,8 @@ function FinishLeague({
       )}
       {!filled && (
         <p className="text-sm text-amber-200">
-          Set all {required === 3 ? "three places" : `${required} places`}{" "}
-          to finish.
+          Set all {required === 3 ? "three places" : `${required} places`} to
+          finish.
         </p>
       )}
       <InlineError message={error} />

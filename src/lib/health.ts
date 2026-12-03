@@ -35,6 +35,7 @@ export const KNOWN_MIGRATIONS = [
   "012_new_player_registration_approval",
   "013_player_accounts",
   "014_registration_tiers",
+  "015_knockout_matchups",
 ];
 
 const n = (v: unknown) => Number(v ?? 0);

@@ -16,8 +16,13 @@ SQL migration numbers are a separate series from feature IDs (for example, featu
 | 012 | `012_new_player_registration_approval` | yes | pending | Adds a private queue for first-time players. No backfill, renumbering or changes to existing entries. No dependency on 010. |
 | 013 | `013_player_accounts` | yes | pending | Feature XG-008. Player type (registered/guest), display nickname and lock, `player_credential` (scrypt hash, lockout counter), `player_one_time_code` (keyed hashes only). Schema only: existing players stay registered with no credential. Does not add `contact_version`; does not redefine `application_team_name_source_check`. Needs 009. |
 | 014 | `014_registration_tiers` | yes | pending | Registration tier, pending password hash and nickname on the first-time queue. Existing pending requests become registered with no password. Decisions clear the account details (checked by constraints). Needs 012 and 013. |
+| 015 | `015_knockout_matchups` | yes | pending | Schema only: one new table, `knockout_matchups` (stage label, two players, sort order, approval status, organizer IDs). No change to existing rows. Needs 001 and 004. |
 
 **Release packet for registration:** 007 → 008 → 009 → 011 → 012 in one transaction for a database still on 001–006, with five ledger rows. The build check requires the full schema for this code. Production remains approval-gated.
+
+**Knockout matchups packet (015):** 015 alone in one transaction after the player-accounts packet, with one ledger row, preceded by the same read-only preflight. Code that reads `knockout_matchups` must not reach production before it: the production build check stops on the pending migration.
+
+**Knockout matchups (015):** Organizers record who meets whom in the eFootball-app knockout (stage label and two players, never scores). `approval_status` controls what the public sees: `published` and `pending_delete` rows are shown, `pending_publish` rows stay hidden. Only a main admin can publish, approve or reject (a constraint requires `approved_by` on every row the public can see). A coordinator proposes new rows and requests removals; a removal request keeps the row visible until a main admin approves it. Stepping a tournament back from the knockout to the league deletes its matchups in the same transaction.
 
 **Player accounts packet (XG-008):** 013 → 014 in one transaction after the registration packet, with two ledger rows, preceded by the same read-only preflight. Code that needs them must not be deployed to production before the packet: the production build check stops on pending migrations.
 

@@ -88,6 +88,13 @@ export type PublicPlayer = {
   /** Guests count in this tournament's fixtures and standings like anyone else. */
   isGuest: boolean;
 };
+/** A knockout pairing as the public sees it: stage and two players, no scores. */
+export type PublicMatchup = {
+  id: string;
+  stage: string;
+  player1: string;
+  player2: string;
+};
 export type PublicFixture = {
   id: string;
   round: number;
@@ -119,6 +126,18 @@ export const getTournament = cache(async (id: string) => {
     const podium = [1, 2, 3].map(
       (n) => podiumRows.find((r) => r.place === n)?.player_id ?? null,
     );
+    // Only what a main admin approved: a coordinator's proposal stays hidden,
+    // and a removal request keeps the matchup visible until it is approved.
+    const matchups = await sql<PublicMatchup[]>`select id,stage_label as stage,player1_id as player1,player2_id as player2
+      from knockout_matchups where tournament_id=${id} and approval_status in ('published','pending_delete')
+      order by sort_order,created_at`;
+    // League + Knockout: the league stage's #1 is the League Winner (rank 1 of
+    // the confirmed Top N). Shown from the knockout on; a separate honour from
+    // the cup podium, and counted in careers only once completed.
+    const leagueWinner =
+      tournament.format === "league" && tournament.knockout
+        ? (qualified[0] ?? null)
+        : null;
     const players: PublicPlayer[] = (await tournamentParticipants(sql, [id])).map(
       ({ id, name, no, team, entry_team, guest }) => ({
         id,
@@ -139,6 +158,8 @@ export const getTournament = cache(async (id: string) => {
       fixtures,
       qualified,
       podium,
+      leagueWinner,
+      matchups,
       standings: standings(players, played(fixtures)),
     };
   } catch {

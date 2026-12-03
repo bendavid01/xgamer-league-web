@@ -46,6 +46,8 @@ export const tournamentLabel = (t: Named) =>
 export const championTitle = (t: Named) =>
   t.season ? `Season ${t.season} Champion` : "Champion";
 
-export const PLACE_LABEL = ["", "Champion", "Runner-up", "Third place"];
+export const PLACE_LABEL = ["", "Champion", "Runner-up", "3rd Place"];
+/** #1 of the league stage of a League + Knockout tournament (not a cup title). */
+export const LEAGUE_WINNER = "League Winner";
 export const ordinal = (n: number) =>
   `${n}${["th", "st", "nd", "rd"][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10 < 4 ? n % 10 : 0]}`;

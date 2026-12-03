@@ -89,6 +89,8 @@ function Standings({ data }: { data: Workspace }) {
   );
 }
 
+const PLACES = ["1st — Champion", "2nd — Runner-up", "3rd — 3rd Place"];
+
 function Podium({
   data,
   act,
@@ -122,6 +124,14 @@ function Podium({
   // A saved override (e.g. a playoff decided the order) opens with it on.
   const [override, setOverride] = useState(outsideRule(saved));
   const [reason, setReason] = useState("");
+  // Saved positions show as a summary card; Edit reopens the form.
+  const [editing, setEditing] = useState(!saved[0]);
+  const [saving, setSaving] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
+  const label = (id: string) => {
+    const a = approved.find((x) => x.player_id === id);
+    return a ? `${a.gaming_name} (${a.code})` : "— Not set —";
+  };
   const [consent, setConsent] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [state, setState] = useState("");
@@ -158,111 +168,188 @@ function Podium({
   };
   return (
     <>
-      <form
-        className="panel p-4 md:p-7 space-y-5"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!ready) return;
-          void run(
-            {
+      {!editing ? (
+        <section
+          className="panel p-4 md:p-7 space-y-4"
+          aria-labelledby="final-positions-h"
+        >
+          <div className="flex flex-wrap items-center gap-3">
+            <h3 id="final-positions-h" className="text-xl font-bold">
+              Final positions
+            </h3>
+            <span className="om-saved-badge">Saved</span>
+          </div>
+          {justSaved && (
+            <p role="status" className="notice om-saved-banner">
+              Final positions saved.
+            </p>
+          )}
+          <dl className="om-positions">
+            {PLACES.map((place, i) => (
+              <div key={place}>
+                <dt>{place}</dt>
+                <dd>{label(saved[i])}</dd>
+              </div>
+            ))}
+          </dl>
+          {t.status === "knockout" && (
+            <p className="text-sm text-amber-200">
+              Saved as private draft. Go to Fixtures → Mark completed to
+              publish.
+            </p>
+          )}
+          <div className="om-footer">
+            <span />
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={() => {
+                setJustSaved(false);
+                setPlaces(saved);
+                setOverride(outsideRule(saved));
+                setEditing(true);
+              }}
+            >
+              Edit
+            </button>
+          </div>
+        </section>
+      ) : (
+        <form
+          className="panel p-4 md:p-7 space-y-5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!ready || saving) return;
+            // Ask only before a save that overrides the default rule or changes
+            // a finished tournament's public result.
+            if (
+              (overriding || finished) &&
+              !confirm(
+                overriding
+                  ? "Save these positions with a main-admin override? Your reason is logged."
+                  : "Change the final positions of a completed tournament? The website and player profiles update now.",
+              )
+            )
+              return;
+            setSaving(true);
+            void run({
               action: "podium",
               places: places.map((p) => p || null),
               ...(overriding ? { override: true, reason } : {}),
-            },
-            finished
-              ? "Final positions saved. They show on the website and player profiles."
-              : "Final positions saved as a draft. They go public when you mark the tournament completed.",
-          ).then((ok) => ok && setReason(""));
-        }}
-      >
-        <h3 className="text-xl font-bold">Final positions</h3>
-        <p className="text-slate-400 -mt-3">
-          {leagueOnly
-            ? "Filled in from the final league table. Change the order only with an override."
-            : leagueKnockout
-              ? `Who finished 1st, 2nd and 3rd in the knockout (eFootball app). Choose from the Top ${t.qualifiers} qualifiers.`
-              : "Who finished 1st, 2nd and 3rd in the knockout (eFootball app)."}{" "}
-          {finished
-            ? "All three places are required while the tournament is completed."
-            : "Saved positions stay private until you mark the tournament completed."}
-        </p>
-        {admin && (leagueOnly || leagueKnockout) && (
-          <label className="om-check">
-            <input
-              type="checkbox"
-              checked={override}
-              onChange={(e) => {
-                setOverride(e.target.checked);
-                if (!e.target.checked) {
-                  setReason("");
-                  setPlaces(
-                    leagueOnly
-                      ? table
-                      : places.map((p) => (qualified.has(p) ? p : "")),
-                  );
-                }
-              }}
-            />{" "}
+            }).then((ok) => {
+              setSaving(false);
+              if (!ok) return;
+              setReason("");
+              setEditing(false);
+              setJustSaved(true);
+            });
+          }}
+        >
+          <h3 className="text-xl font-bold">Final positions</h3>
+          <p className="text-slate-400 -mt-3">
             {leagueOnly
-              ? "Override standings order"
-              : "Override with non-qualifier"}{" "}
-            (main admin, needs a reason)
-          </label>
-        )}
-        <div className="grid gap-5 md:grid-cols-3">
-          {["1st — Champion", "2nd — Runner-up", "3rd"].map((label, i) => (
-            <label className="block" key={label}>
-              {label}
-              <select
-                className="control-input"
-                value={places[i]}
-                disabled={leagueOnly && !override}
+              ? "Filled in from the final league table. Change the order only with an override."
+              : leagueKnockout
+                ? `Who finished 1st, 2nd and 3rd in the knockout (eFootball app). Choose from the Top ${t.qualifiers} qualifiers.`
+                : "Who finished 1st, 2nd and 3rd in the knockout (eFootball app)."}{" "}
+            {finished
+              ? "All three places are required while the tournament is completed."
+              : "Saved positions stay private until you mark the tournament completed."}
+          </p>
+          {admin && (leagueOnly || leagueKnockout) && (
+            <label className="om-check">
+              <input
+                type="checkbox"
+                checked={override}
                 onChange={(e) => {
-                  const next = [...places];
-                  next[i] = e.target.value;
-                  setPlaces(next);
+                  setOverride(e.target.checked);
+                  if (!e.target.checked) {
+                    setReason("");
+                    setPlaces(
+                      leagueOnly
+                        ? table
+                        : places.map((p) => (qualified.has(p) ? p : "")),
+                    );
+                  }
+                }}
+              />{" "}
+              {leagueOnly
+                ? "Override standings order"
+                : "Override with non-qualifier"}{" "}
+              (main admin, needs a reason)
+            </label>
+          )}
+          <div className="grid gap-5 md:grid-cols-3">
+            {PLACES.map((label, i) => (
+              <label className="block" key={label}>
+                {label}
+                <select
+                  className="control-input"
+                  value={places[i]}
+                  disabled={leagueOnly && !override}
+                  onChange={(e) => {
+                    const next = [...places];
+                    next[i] = e.target.value;
+                    setPlaces(next);
+                  }}
+                >
+                  <option value="">— Not set —</option>
+                  {choices.map((a) => (
+                    <option
+                      key={a.player_id}
+                      value={a.player_id}
+                      disabled={
+                        places.includes(a.player_id) &&
+                        places[i] !== a.player_id
+                      }
+                    >
+                      {a.gaming_name} ({a.code})
+                      {leagueKnockout && !qualified.has(a.player_id)
+                        ? " · not a qualifier"
+                        : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
+          </div>
+          {overriding && (
+            <ReasonField
+              value={reason}
+              onChange={setReason}
+              label="Reason for the override (recorded in the activity log)"
+            />
+          )}
+          {finished && !filled && (
+            <p className="text-sm text-amber-200">
+              Set all {required === 3 ? "three places" : `${required} places`}:
+              a completed tournament needs them.
+            </p>
+          )}
+          <InlineError message={error} />
+          <div className="om-footer">
+            {saved[0] ? (
+              <button
+                type="button"
+                className="button-secondary"
+                onClick={() => {
+                  setEditing(false);
+                  setPlaces(saved);
+                  setOverride(outsideRule(saved));
+                  setReason("");
                 }}
               >
-                <option value="">— Not set —</option>
-                {choices.map((a) => (
-                  <option
-                    key={a.player_id}
-                    value={a.player_id}
-                    disabled={
-                      places.includes(a.player_id) && places[i] !== a.player_id
-                    }
-                  >
-                    {a.gaming_name} ({a.code})
-                    {leagueKnockout && !qualified.has(a.player_id)
-                      ? " · not a qualifier"
-                      : ""}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ))}
-        </div>
-        {overriding && (
-          <ReasonField
-            value={reason}
-            onChange={setReason}
-            label="Reason for the override (recorded in the activity log)"
-          />
-        )}
-        {finished && !filled && (
-          <p className="text-sm text-amber-200">
-            Set all {required === 3 ? "three places" : `${required} places`}:
-            a completed tournament needs them.
-          </p>
-        )}
-        <InlineError message={error} />
-        <div className="om-footer">
-          <span />
-          <button className="button-primary" disabled={!ready}>
-            Apply
-          </button>
-        </div>
-      </form>
+                Cancel
+              </button>
+            ) : (
+              <span />
+            )}
+            <button className="button-primary" disabled={!ready || saving}>
+              {saving ? "Saving…" : saved[0] ? "Save" : "Save final positions"}
+            </button>
+          </div>
+        </form>
+      )}
       <section className="panel p-4 md:p-7 space-y-4">
         <h3 className="text-xl font-bold">Champion photo</h3>
         <p className="text-slate-400">

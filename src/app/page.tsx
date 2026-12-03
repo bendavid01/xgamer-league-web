@@ -7,7 +7,12 @@ import EditorialReveal from "@/components/EditorialReveal";
 import { XMark } from "@/components/Brand";
 import LiveNow from "@/components/LiveNow";
 import TournamentTile from "@/components/TournamentTile";
-import { getChampions, listTournaments } from "@/lib/tournaments";
+import KnockoutBoard from "@/components/KnockoutBoard";
+import {
+  getChampions,
+  getTournament,
+  listTournaments,
+} from "@/lib/tournaments";
 import { getLiveStatus, liveNow } from "@/lib/live";
 import { communityLinks } from "@/lib/community";
 import { PlayerName } from "@/components/PlayerName";
@@ -44,6 +49,14 @@ async function HomeSections() {
     .slice(0, 4);
   const running = list?.live ?? [];
   const upcoming = list?.upcoming ?? [];
+  // Tournaments in their knockout: League Winner, Top N and declared matchups.
+  const boards = new Map(
+    await Promise.all(
+      running
+        .filter((t) => t.status === "knockout")
+        .map(async (t) => [t.id, await getTournament(t.id)] as const),
+    ),
+  );
   return (
     <>
       <LiveNow live={liveNow(live)} />
@@ -69,6 +82,12 @@ async function HomeSections() {
                   href={`/tournaments?t=${encodeURIComponent(t.id)}`}
                   withActions
                 />
+                {boards.get(t.id) && (
+                  <HomeKnockout
+                    data={boards.get(t.id)!}
+                    qualifiers={t.qualifiers}
+                  />
+                )}
               </li>
             ))}
           </ul>
@@ -229,5 +248,26 @@ async function HomeSections() {
         <XMark className="finale-mark" />
       </section>
     </>
+  );
+}
+
+function HomeKnockout({
+  data,
+  qualifiers,
+}: {
+  data: NonNullable<Awaited<ReturnType<typeof getTournament>>>;
+  qualifiers: number;
+}) {
+  const byId = new Map(data.players.map((p) => [p.id, p]));
+  return (
+    <KnockoutBoard
+      compact
+      qualified={data.qualified}
+      leagueWinner={data.leagueWinner}
+      matchups={data.matchups}
+      who={(id) => byId.get(id) ?? { code: "", name: "Player" }}
+      qualifiers={qualifiers}
+      headingId={`home-knockout-${data.tournament.id}`}
+    />
   );
 }

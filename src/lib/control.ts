@@ -196,6 +196,32 @@ const command = z.discriminatedUnion("action", [
     reason: lifecycleReason,
   }),
   z.object({
+    /** Add (no id) or edit a knockout matchup: stage label and two players only. */
+    action: z.literal("matchup_save"),
+    tournament: tid,
+    id: uuid.optional(),
+    stageLabel: auditNote(1, 40),
+    player1: uuid,
+    player2: uuid,
+    sortOrder: z.number().int().min(0).max(99).optional(),
+    /** Main admin, completed tournament: the season's record changes. */
+    reason: lifecycleReason.optional(),
+  }),
+  z.object({
+    /** Main admin: delete. Coordinator: drop an own proposal, or ask to remove a published one. */
+    action: z.literal("matchup_delete"),
+    tournament: tid,
+    id: uuid,
+    reason: lifecycleReason.optional(),
+  }),
+  z.object({
+    /** Main admin decision on a coordinator's proposal or removal request. */
+    action: z.literal("matchup_review"),
+    tournament: tid,
+    id: uuid,
+    decision: z.enum(["approve", "reject"]),
+  }),
+  z.object({
     action: z.literal("announce"),
     tournament: tid,
     title: z.string().trim().min(1).max(120),
@@ -228,6 +254,11 @@ const OPERATION: Record<Command["action"], Parameters<typeof actor>[0]> = {
   roster_remove: "tournaments",
   roster_swap: "tournaments",
   remove_photo: "tournaments",
+  // Coordinators with results access may PROPOSE matchups; only main admins
+  // publish, approve or reject (enforced again in run()).
+  matchup_save: "results",
+  matchup_delete: "results",
+  matchup_review: "tournaments",
   delete_tournament: "delete",
   restore_tournament: "delete",
   // Approving, rejecting or re-pending entries is a main-admin decision (M1),
@@ -343,6 +374,10 @@ export async function snapshot(tournament: string, resolve = actor) {
   const privateAccess = allowed(user, "registrations", tournament);
   const podium =
     await sql`select place,player_id from podium where tournament_id=${tournament} order by place`;
+  // Every matchup, pending ones included: OM shows organizers the whole queue.
+  const matchups =
+    await sql`select id,stage_label,player1_id,player2_id,sort_order,approval_status,created_by
+      from knockout_matchups where tournament_id=${tournament} order by sort_order,created_at`;
   const participants = (await tournamentParticipants(sql, [tournament])).map(
     ({ id, name }) => ({ id, name }),
   );
@@ -391,6 +426,19 @@ export async function snapshot(tournament: string, resolve = actor) {
         (podium.find((p) => p.place === place)?.player_id as string) ?? null,
     ),
     photo: photo ? Number(photo.v) : null,
+    matchups: matchups.map((m) => ({
+      id: m.id as string,
+      stage: m.stage_label as string,
+      player1: m.player1_id as string,
+      player2: m.player2_id as string,
+      sort: m.sort_order as number,
+      status: m.approval_status as
+        | "published"
+        | "pending_publish"
+        | "pending_delete",
+      /** Proposed by this organizer (a coordinator may edit or withdraw it). */
+      mine: m.created_by === user.id,
+    })),
     announcements:
       await sql`select id,title,message,created_at from announcement where tournament_id=${tournament} and deleted_at is null order by created_at desc`,
   };
@@ -1099,11 +1147,17 @@ export async function run(user: Who, c: Command) {
         const qualifiedNow = (
           await tx`select player_id from qualification where tournament_id=${tournamentId} order by rank`
         ).map((r) => r.player_id);
+        // Matchups were drawn from that Top N: cleared too (kept in this row).
+        const matchupsNow =
+          await tx`select stage_label,player1_id,player2_id,approval_status from knockout_matchups
+            where tournament_id=${tournamentId} order by sort_order,created_at`;
         before = {
           status: T.status,
           qualified: qualifiedNow,
           podium: podiumNow,
+          matchups: matchupsNow,
         };
+        await tx`delete from knockout_matchups where tournament_id=${tournamentId}`;
         await tx`delete from qualification where tournament_id=${tournamentId}`;
         await tx`delete from podium where tournament_id=${tournamentId}`;
       }
@@ -1187,6 +1241,169 @@ export async function run(user: Who, c: Command) {
         scoredTransferred: scored,
         reason: c.reason,
       };
+    } else if (
+      c.action === "matchup_save" ||
+      c.action === "matchup_delete" ||
+      c.action === "matchup_review"
+    ) {
+      // Who meets whom in the eFootball-app knockout. The public sees only
+      // 'published' and 'pending_delete' rows, and only a main admin ever
+      // creates or keeps one of those: a coordinator's change waits for approval.
+      const main = canReviewRegistration(user);
+      if (!(T.format === "knockout" || T.knockout))
+        throw new HttpError(
+          409,
+          "Knockout matchups are only for tournaments with a knockout.",
+        );
+      if (T.status === "completed") {
+        if (!main)
+          throw new HttpError(
+            403,
+            "Only main admins can change the matchups of a finished tournament.",
+          );
+        if (c.action !== "matchup_review" && !c.reason)
+          throw new HttpError(
+            400,
+            "Give a reason: this changes a finished tournament's record.",
+          );
+      } else if (T.status !== "knockout")
+        throw new HttpError(
+          409,
+          "Knockout matchups are set once the knockout has started.",
+        );
+      const lockRow = async (id: string) => {
+        const [m] =
+          await tx`select * from knockout_matchups where id=${id} and tournament_id=${tournamentId} for update`;
+        if (!m)
+          throw new HttpError(
+            404,
+            "This matchup changed or was removed. Refresh and try again.",
+          );
+        return m;
+      };
+      const nameOf = async (id: string) =>
+        ((await tx`select gaming_name from player where id=${id}`)[0]
+          ?.gaming_name as string) ?? "Player";
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const describe = async (m: Record<string, any>) =>
+        `${m.stage_label}: ${await nameOf(m.player1_id)} vs ${await nameOf(m.player2_id)}`;
+      const shape = (m: Record<string, unknown>) => ({
+        stage: m.stage_label,
+        player1: m.player1_id,
+        player2: m.player2_id,
+        status: m.approval_status,
+      });
+
+      if (c.action === "matchup_save") {
+        if (c.player1 === c.player2)
+          throw new HttpError(400, "Choose two different players.");
+        const leagueKnockout = T.format === "league" && T.knockout;
+        const pool = leagueKnockout
+          ? (
+              await tx`select player_id from qualification where tournament_id=${tournamentId}`
+            ).map((r) => r.player_id as string)
+          : (await approved()).map((p) => p.id);
+        if (![c.player1, c.player2].every((p) => pool.includes(p)))
+          throw new HttpError(
+            400,
+            leagueKnockout
+              ? `Choose players from the Top ${T.qualifiers} qualifiers.`
+              : "Choose approved players in this tournament.",
+          );
+        let row;
+        if (c.id) {
+          const m = await lockRow(c.id);
+          if (
+            !main &&
+            (m.approval_status !== "pending_publish" || m.created_by !== user.id)
+          )
+            throw new HttpError(
+              403,
+              "Coordinators can only change their own pending proposals. To change a published matchup, request its removal and propose a new one.",
+            );
+          before = shape(m);
+          [row] = main
+            ? await tx`update knockout_matchups set stage_label=${c.stageLabel},player1_id=${c.player1},player2_id=${c.player2},
+                sort_order=${c.sortOrder ?? m.sort_order},approval_status='published',approved_by=${user.id},updated_at=now()
+                where id=${m.id} returning *`
+            : await tx`update knockout_matchups set stage_label=${c.stageLabel},player1_id=${c.player1},player2_id=${c.player2},
+                sort_order=${c.sortOrder ?? m.sort_order},updated_at=now() where id=${m.id} returning *`;
+          summary = !main
+            ? "Edited proposed knockout matchup (awaiting main-admin approval)"
+            : m.approval_status === "pending_publish"
+              ? "Edited and published knockout matchup"
+              : "Edited knockout matchup";
+        } else {
+          const [{ n }] = await tx<
+            { n: number }[]
+          >`select count(*)::int as n from knockout_matchups where tournament_id=${tournamentId}`;
+          [row] =
+            await tx`insert into knockout_matchups(tournament_id,stage_label,player1_id,player2_id,sort_order,approval_status,created_by,approved_by)
+              values(${tournamentId},${c.stageLabel},${c.player1},${c.player2},${c.sortOrder ?? n},
+                ${main ? "published" : "pending_publish"},${user.id},${main ? user.id : null}) returning *`;
+          summary = main
+            ? "Published knockout matchup"
+            : "Proposed knockout matchup (awaiting main-admin approval)";
+        }
+        affected = await describe(row);
+        after = { ...shape(row), ...(c.reason ? { reason: c.reason } : {}) };
+        result = { ok: true, id: row.id, status: row.approval_status };
+      } else if (c.action === "matchup_delete") {
+        const m = await lockRow(c.id);
+        before = shape(m);
+        affected = await describe(m);
+        if (main) {
+          await tx`delete from knockout_matchups where id=${m.id}`;
+          summary = "Deleted knockout matchup";
+          after = { deleted: true, ...(c.reason ? { reason: c.reason } : {}) };
+        } else if (m.approval_status === "pending_publish") {
+          if (m.created_by !== user.id)
+            throw new HttpError(
+              403,
+              "Coordinators can only withdraw their own pending proposals.",
+            );
+          await tx`delete from knockout_matchups where id=${m.id}`;
+          summary = "Withdrew proposed knockout matchup";
+          after = { deleted: true };
+        } else if (m.approval_status === "published") {
+          // Stays on the website until a main admin approves the removal.
+          await tx`update knockout_matchups set approval_status='pending_delete',updated_at=now() where id=${m.id}`;
+          summary =
+            "Requested removal of knockout matchup (stays public until a main admin approves)";
+          after = { status: "pending_delete" };
+        } else
+          throw new HttpError(
+            409,
+            "Removal of this matchup is already waiting for a main admin.",
+          );
+      } else {
+        requireMainAdmin("approve or reject knockout matchups");
+        const m = await lockRow(c.id);
+        before = shape(m);
+        affected = await describe(m);
+        const approve = c.decision === "approve";
+        if (m.approval_status === "pending_publish") {
+          if (approve)
+            await tx`update knockout_matchups set approval_status='published',approved_by=${user.id},updated_at=now() where id=${m.id}`;
+          else await tx`delete from knockout_matchups where id=${m.id}`;
+          summary = approve
+            ? "Approved and published proposed knockout matchup"
+            : "Rejected proposed knockout matchup";
+        } else if (m.approval_status === "pending_delete") {
+          if (approve)
+            await tx`delete from knockout_matchups where id=${m.id}`;
+          else
+            await tx`update knockout_matchups set approval_status='published',updated_at=now() where id=${m.id}`;
+          summary = approve
+            ? "Approved removal of knockout matchup"
+            : "Rejected removal request; knockout matchup stays published";
+        } else
+          throw new HttpError(
+            409,
+            "Nothing is waiting for approval on this matchup. Refresh and try again.",
+          );
+        after = { decision: c.decision };
+      }
     } else if (c.action === "announce") {
       const [row] =
         await tx`insert into announcement(tournament_id,title,message,published) values(${tournamentId},${c.title},${c.message},true) returning id`;

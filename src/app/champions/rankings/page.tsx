@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "All-Time Ranking — Champions",
   description:
-    "XGamer Ranking, 13 all-time leaderboards and match records across every published XGamer tournament.",
+    "XGamer Ranking, 14 all-time leaderboards and match records across every published XGamer tournament.",
 };
 
 type Board = {
@@ -39,7 +39,7 @@ export default async function AllTimeRanking() {
         compact
         label="HALL OF FAME / ALL-TIME"
         title="All-Time Ranking."
-        description="Overall ranking, 13 leaderboards and match records — calculated from every published XGamer tournament."
+        description="Overall ranking, 14 leaderboards and match records — calculated from every published XGamer tournament."
       />
     </>
   );
@@ -70,6 +70,16 @@ export default async function AllTimeRanking() {
         (p) => p.titles,
       ),
       value: (p) => p.titles,
+    },
+    {
+      // League + Knockout seasons: #1 of the league stage. Never a cup title.
+      title: "Most League Winner honours",
+      note: "League + Knockout seasons",
+      rows: top(
+        players.filter((p) => p.leagueWins),
+        (p) => p.leagueWins,
+      ),
+      value: (p) => p.leagueWins,
     },
     {
       title: "Most podiums",
@@ -179,7 +189,8 @@ export default async function AllTimeRanking() {
                     ["#", "Rank"],
                     ["Player", "Player"],
                     ["T", "Tournaments"],
-                    ["Cups", "Titles"],
+                    ["Cups", "Cup titles (Champion)"],
+                    ["LW", "League Winner honours"],
                     ["Pod", "Podiums"],
                     ["KO", "Knockouts reached"],
                     ["P", "Played"],
@@ -208,6 +219,7 @@ export default async function AllTimeRanking() {
                     {[
                       p.tournaments,
                       p.titles,
+                      p.leagueWins,
                       p.podiums,
                       p.knockouts,
                       p.played,

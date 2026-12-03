@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   BarChart3,
   ChevronRight,
+  Crown,
   Flame,
   Medal,
   ShieldCheck,
@@ -23,7 +24,12 @@ import {
 } from "@/lib/champions";
 import { codeNumber } from "@/lib/codes";
 import { STATUS_LABEL } from "@/lib/tournaments";
-import { FORMAT_SHORT, formatChoice, PLACE_LABEL } from "@/lib/labels";
+import {
+  FORMAT_SHORT,
+  formatChoice,
+  LEAGUE_WINNER,
+  PLACE_LABEL,
+} from "@/lib/labels";
 
 export const dynamic = "force-dynamic";
 
@@ -84,6 +90,10 @@ export default async function TournamentChampions({
     (a, b) => (codeNumber(a.code) ?? 0) - (codeNumber(b.code) ?? 0),
   );
   const r = data.records;
+  // League + Knockout, completed: the league stage's #1, beside the cup podium.
+  const leagueWinner = data.leagueWinner
+    ? (byId.get(data.leagueWinner) ?? null)
+    : null;
 
   return (
     <div className="page-shell py-10">
@@ -125,8 +135,17 @@ export default async function TournamentChampions({
         {tab === "podium" &&
           (data.official ? (
             <section className="champ-panel" aria-labelledby="podium-h">
-              <h2 id="podium-h" className="sr-only">
-                Official final positions
+              <h2
+                id="podium-h"
+                className={leagueWinner ? "ko-honour-title mb-4" : "sr-only"}
+              >
+                {leagueWinner ? (
+                  <>
+                    <Trophy aria-hidden="true" /> Knockout Cup podium
+                  </>
+                ) : (
+                  "Official final positions"
+                )}
               </h2>
               <ol className="champ-podium">
                 {data.podium.map((pid, i) => {
@@ -187,6 +206,24 @@ export default async function TournamentChampions({
                   );
                 })}
               </ol>
+              {leagueWinner && (
+                <section
+                  className="ko-honour ko-honour-league mt-6"
+                  aria-labelledby="league-winner-h"
+                >
+                  <h3 id="league-winner-h" className="ko-honour-title">
+                    <Crown aria-hidden="true" /> {LEAGUE_WINNER}
+                  </h3>
+                  <p className="ko-honour-note">
+                    #1 of the league stage · a separate honour from the cup
+                  </p>
+                  <PlayerName
+                    code={leagueWinner.code}
+                    name={leagueWinner.name}
+                    className="ko-cup-name"
+                  />
+                </section>
+              )}
             </section>
           ) : (
             <section

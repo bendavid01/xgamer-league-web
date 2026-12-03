@@ -10,7 +10,12 @@ import {
 import { PageTitle, Unavailable } from "@/components/LeagueUI";
 import { LaurelTrophy } from "@/components/ChampionsArt";
 import { getRecords } from "@/lib/records";
-import { championTitle, FORMAT_SHORT, formatChoice } from "@/lib/labels";
+import {
+  championTitle,
+  FORMAT_SHORT,
+  formatChoice,
+  LEAGUE_WINNER,
+} from "@/lib/labels";
 import {
   listTournaments,
   STATUS_LABEL,
@@ -103,6 +108,15 @@ export default async function Champions() {
                             </>
                           )}
                         </span>
+                        {h.leagueWinner && (
+                          // A separate honour, never a second title.
+                          <span className="champ-fame-sub">
+                            {LEAGUE_WINNER}: <b>{h.leagueWinner.name}</b>{" "}
+                            <span className="champ-code">
+                              {h.leagueWinner.code}
+                            </span>
+                          </span>
+                        )}
                       </span>
                       <ChevronRight className="champ-chev" aria-hidden="true" />
                     </Link>
@@ -177,7 +191,7 @@ export default async function Champions() {
             <span className="champ-link-text">
               <strong>All-Time Ranking</strong>
               <span className="champ-link-sub">
-                Overall ranking, 13 leaderboards and match records
+                Overall ranking, 14 leaderboards and match records
               </span>
             </span>
             <ChevronRight className="champ-chev" aria-hidden="true" />

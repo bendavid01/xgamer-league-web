@@ -34,6 +34,11 @@ export type CareerEntry = {
   position: number | null;
   podium: number | null;
   qualified: boolean;
+  /**
+   * #1 of the league stage of a completed League + Knockout tournament: the
+   * League Winner honour, separate from the cup podium (never a title).
+   */
+  leagueWinner: boolean;
   played: number;
   won: number;
   drawn: number;
@@ -106,8 +111,8 @@ export const getProfile = cache(async (code: string) => {
         >`select po.tournament_id,po.place from podium po join tournament t on t.id=po.tournament_id
           where po.tournament_id = any(${ids}) and po.player_id=${player.id} and t.status='completed'`, // draft podiums never count (C5)
         sql<
-          { tournament_id: string }[]
-        >`select tournament_id from qualification where tournament_id = any(${ids}) and player_id=${player.id}`,
+          { tournament_id: string; rank: number }[]
+        >`select tournament_id,rank from qualification where tournament_id = any(${ids}) and player_id=${player.id}`,
       ])
     : [[], [], []];
   const entrants = ids.length ? await tournamentParticipants(sql, ids) : [];
@@ -151,6 +156,10 @@ export const getProfile = cache(async (code: string) => {
           ? index + 1
           : null),
       qualified: qualified.some((q) => q.tournament_id === t.id),
+      leagueWinner:
+        finished &&
+        format === "league_knockout" &&
+        qualified.some((q) => q.tournament_id === t.id && q.rank === 1),
       played: row?.played ?? 0,
       won: row?.won ?? 0,
       drawn: row?.drawn ?? 0,
@@ -253,6 +262,8 @@ export const getProfile = cache(async (code: string) => {
       gold: career.filter((c) => c.podium === 1).length,
       silver: career.filter((c) => c.podium === 2).length,
       bronze: career.filter((c) => c.podium === 3).length,
+      // A separate honour: winning the league AND the cup is 1 + 1, never 2 titles.
+      leagueWinner: career.filter((c) => c.leagueWinner).length,
     },
     totals: {
       tournaments: career.length,
@@ -267,7 +278,8 @@ export const getProfile = cache(async (code: string) => {
       ga,
       gd: gf - ga,
       best: finishes.length ? Math.min(...finishes) : null,
-      knockouts: career.filter((c) => c.qualified).length,
+      // Counted once the tournament is completed, like every career total.
+      knockouts: career.filter((c) => c.qualified && c.finished).length,
     },
     career: [...career].reverse(),
     form: playedMatches.slice(-5).map((m) => m.outcome!),

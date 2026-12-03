@@ -84,7 +84,7 @@ test("G2: 008 only re-creates the provenance check, with exactly the 4 labels, a
 
 test("G3: a fresh database applies all migrations and still accepts only the four team labels", async () => {
   const files = (await readdir(dir)).filter((f) => /^\d{3}_.*\.sql$/.test(f));
-  assert.deepEqual(files.sort().slice(-7), [
+  assert.deepEqual(files.sort().slice(-8), [
     "007_application_team_name.sql",
     "008_team_name_provenance.sql",
     "009_contact_change.sql",
@@ -92,6 +92,7 @@ test("G3: a fresh database applies all migrations and still accepts only the fou
     "012_new_player_registration_approval.sql",
     "013_player_accounts.sql",
     "014_registration_tiers.sql",
+    "015_knockout_matchups.sql",
   ]);
   const pg = new PGlite();
   try {

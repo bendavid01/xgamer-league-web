@@ -129,6 +129,17 @@ export type Workspace = {
   qualified: string[];
   podium: (string | null)[];
   photo: number | null;
+  /** Knockout matchups, pending ones included (OM shows the whole queue). */
+  matchups: {
+    id: string;
+    stage: string;
+    player1: string;
+    player2: string;
+    sort: number;
+    status: "published" | "pending_publish" | "pending_delete";
+    /** Proposed by this organizer. */
+    mine: boolean;
+  }[];
   announcements: {
     id: string;
     title: string;

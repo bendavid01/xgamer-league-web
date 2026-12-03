@@ -200,7 +200,7 @@ export function participantStatus(
 ) {
   const place = podium.indexOf(playerId);
   if (t.status === "completed" && place >= 0)
-    return ["Champion", "Runner-up", "Third place"][place];
+    return ["Champion", "Runner-up", "3rd Place"][place];
   if (formatChoice(t) === "league_knockout" && qualified.size > 0)
     return qualified.has(playerId) ? "Qualified" : "Not qualified";
   if (t.status === "completed") return "Completed";
@@ -219,6 +219,8 @@ export const getChampionsTournament = cache(async (id: string) => {
   const qualified = new Set(data.qualified);
   return {
     ...data,
+    // Hall of Fame: the League Winner honour is official once completed too.
+    leagueWinner: t.status === "completed" ? data.leagueWinner : null,
     official,
     rounds: new Set(data.fixtures.map((f) => f.round)).size,
     records: tournamentRecords(data.players, data.fixtures),

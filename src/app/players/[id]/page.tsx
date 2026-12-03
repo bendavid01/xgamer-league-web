@@ -1,11 +1,16 @@
 import type { Metadata } from "next";
 import { notFound, permanentRedirect } from "next/navigation";
 import Link from "next/link";
-import { Medal, Trophy } from "lucide-react";
+import { Crown, Medal, Trophy } from "lucide-react";
 import { getProfile, type CareerEntry } from "@/lib/profile";
 import { codeNumber, playerCode } from "@/lib/codes";
 import { PlayerName } from "@/components/PlayerName";
-import { FORMAT_LABEL, ordinal, PLACE_LABEL } from "@/lib/labels";
+import {
+  FORMAT_LABEL,
+  LEAGUE_WINNER,
+  ordinal,
+  PLACE_LABEL,
+} from "@/lib/labels";
 
 export const dynamic = "force-dynamic";
 
@@ -100,7 +105,9 @@ export default async function PlayerProfile({
           )}
           <p className="text-sm text-slate-400 mt-1">
             {focus.podium && focus.finished
-              ? `Official placement: ${PLACE_LABEL[focus.podium]}`
+              ? `Official placement: ${PLACE_LABEL[focus.podium]}${focus.leagueWinner ? ` · ${LEAGUE_WINNER}` : ""}`
+              : focus.leagueWinner
+                ? LEAGUE_WINNER
               : focus.finished
                 ? "Tournament finished"
                 : focus.position
@@ -166,7 +173,9 @@ export default async function PlayerProfile({
           [
             ["gold", "Champion", trophies.gold],
             ["silver", "Runner-up", trophies.silver],
-            ["bronze", "Third place", trophies.bronze],
+            ["bronze", "3rd Place", trophies.bronze],
+            // A separate honour: winning the league and the cup is 1 + 1.
+            ["league", LEAGUE_WINNER, trophies.leagueWinner],
           ] as const
         ).map(([tone, label, n], i) => (
           <div
@@ -176,6 +185,8 @@ export default async function PlayerProfile({
           >
             {tone === "gold" ? (
               <Trophy aria-hidden="true" />
+            ) : tone === "league" ? (
+              <Crown aria-hidden="true" />
             ) : (
               <Medal aria-hidden="true" />
             )}
@@ -355,6 +366,12 @@ function CareerCard({ c }: { c: CareerEntry }) {
           </p>
           {c.team && <p className="text-sm text-slate-300">Team: {c.team}</p>}
         </div>
+        {c.leagueWinner && (
+          <span className="place-badge place-league">
+            <Crown size={18} aria-hidden="true" />
+            {LEAGUE_WINNER}
+          </span>
+        )}
         {c.podium ? (
           <span className={`place-badge place-${c.podium}`}>
             {c.podium === 1 ? (

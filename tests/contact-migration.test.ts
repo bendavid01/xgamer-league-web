@@ -253,7 +253,7 @@ test("M9-4: the 007 + 008 + 009 release packet in one transaction changes only t
 test("M9-5: 010 stays unused (retired), player accounts are 013 and 014; docs and health agree", async () => {
   assert.deepEqual(
     (await files()).map((f) => f.slice(0, 3)),
-    ["001", "002", "003", "004", "005", "007", "008", "009", "011", "012", "013", "014"],
+    ["001", "002", "003", "004", "005", "007", "008", "009", "011", "012", "013", "014", "015"],
   );
   const { KNOWN_MIGRATIONS } = await import("../src/lib/health");
   assert.ok(KNOWN_MIGRATIONS.includes("009_contact_change"));

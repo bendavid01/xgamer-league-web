@@ -142,6 +142,7 @@ test("G6: the release ledger includes the returning-player migration and verifie
       "012_new_player_registration_approval",
       "013_player_accounts",
       "014_registration_tiers",
+      "015_knockout_matchups",
     ],
     changed: [],
     recognized: ["006_mcp_oauth"],
@@ -224,6 +225,8 @@ test("M5: checksums ignore CRLF checkouts and keep every previously issued LF ha
       "1fc7e8803df3762fd9d2d9dc0f6bd6ec1431e552a1c9eb288207dacafcbf93ef",
     "014_registration_tiers":
       "e7c024ef06cfc56509ba79d2b81a2b9ff35995b6b7e8020c786fea72b5a3f74e",
+    "015_knockout_matchups":
+      "fb770f9251727fe526647175a2767c35a5da7d9337c7738ae7a467151be00809",
   };
   assert.deepEqual(
     Object.fromEntries(files.map((f) => [f.name, f.hash])),

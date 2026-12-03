@@ -34,6 +34,11 @@ export type PlayerRecord = {
   runnerUps: number;
   thirds: number;
   podiums: number;
+  /**
+   * League Winner honours: #1 of the league stage of a completed League +
+   * Knockout tournament. Never counted as a title (titles are cup champions).
+   */
+  leagueWins: number;
   knockouts: number;
   played: number;
   won: number;
@@ -75,6 +80,8 @@ export type HallEntry = {
   photo: number | null;
   /** A guest is shown by name (isGuest) with no profile link. */
   places: ({ code: string; name: string; team: string | null; isGuest: boolean } | null)[];
+  /** League + Knockout only: #1 of the league stage, shown beside the cup podium. */
+  leagueWinner: { code: string; name: string; team: string | null; isGuest: boolean } | null;
 };
 
 export const getRecords = cache(async () => {
@@ -114,8 +121,8 @@ export const getRecords = cache(async () => {
         { tournament_id: string; place: number; player_id: string }[]
       >`select tournament_id,place,player_id from podium where tournament_id = any(${ids})`,
       sql<
-        { tournament_id: string; player_id: string }[]
-      >`select tournament_id,player_id from qualification where tournament_id = any(${ids})`,
+        { tournament_id: string; player_id: string; rank: number }[]
+      >`select tournament_id,player_id,rank from qualification where tournament_id = any(${ids})`,
     ]);
     const entries = await tournamentParticipants(sql, ids);
     return compute(tournaments, entries, fixtures, podium, qualified);
@@ -169,7 +176,7 @@ export function compute(
     away_score: number;
   }[],
   podium: { tournament_id: string; place: number; player_id: string }[],
-  qualified: { tournament_id: string; player_id: string }[],
+  qualified: { tournament_id: string; player_id: string; rank?: number }[],
   mode: TeamDisplay = teamDisplay(),
 ) {
   // Placements count only once a tournament is completed (C5): a podium saved
@@ -178,6 +185,17 @@ export function compute(
     tournaments.filter((t) => t.status === "completed").map((t) => t.id),
   );
   podium = podium.filter((p) => finished.has(p.tournament_id));
+  // Knockout qualifications and League Winner honours count the same way, so
+  // stepping a tournament back can never change anyone's career numbers.
+  qualified = qualified.filter((q) => finished.has(q.tournament_id));
+  const leagueKnockout = new Set(
+    tournaments
+      .filter((t) => t.format === "league" && t.knockout)
+      .map((t) => t.id),
+  );
+  const leagueWinners = qualified.filter(
+    (q) => q.rank === 1 && leagueKnockout.has(q.tournament_id),
+  );
   const order = new Map(tournaments.map((t, i) => [t.id, i]));
   const teamAt = new Map(
     entries.map((e) => [`${e.tournament_id}:${e.id}`, e.entry_team ?? null]),
@@ -247,6 +265,7 @@ export function compute(
     const runnerUps = mine.filter((x) => x.place === 2).length;
     const thirds = mine.filter((x) => x.place === 3).length;
     const knockouts = qualified.filter((q) => q.player_id === id).length;
+    const leagueWins = leagueWinners.filter((q) => q.player_id === id).length;
     const played = won + drawn + lost;
     const form = results.slice(-5);
     return {
@@ -259,6 +278,7 @@ export function compute(
       runnerUps,
       thirds,
       podiums: titles + runnerUps + thirds,
+      leagueWins,
       knockouts,
       played,
       won,
@@ -343,6 +363,18 @@ export function compute(
       competition: t.competition,
       season: t.season,
       photo: t.photo,
+      leagueWinner: (() => {
+        const id = leagueWinners.find((q) => q.tournament_id === t.id)?.player_id;
+        const p = id ? people.get(id) : null;
+        return p
+          ? {
+              code: p.code,
+              name: p.name,
+              isGuest: p.guest,
+              team: tournamentTeam(p.team, teamAt.get(`${t.id}:${id}`) ?? null, mode),
+            }
+          : null;
+      })(),
       places: [1, 2, 3].map((n) => {
         const id = podium.find(
           (p) => p.tournament_id === t.id && p.place === n,

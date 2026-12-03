@@ -1557,6 +1557,252 @@ test(
   },
 );
 
+test(
+  "Knockout matchups: main admin publishes at once; coordinator changes wait for approval; step back clears them",
+  { skip },
+  async () => {
+    const { execute } = await import("../src/lib/control");
+    const { allowed } = await import("../src/lib/access");
+    const { HttpError } = await import("../src/lib/api");
+    const t = await runningLeague("Matchup Cup", "league_knockout", [
+      78, 79, 80, 81, 82,
+    ]);
+    const [p78, p79, p80, p81, p82] = await Promise.all(
+      ["P78", "P79", "P80", "P81", "P82"].map(idOf),
+    );
+    const save = (extra: Record<string, unknown>) => ({
+      action: "matchup_save",
+      tournament: t,
+      ...extra,
+    });
+    // Not before the knockout.
+    await assert.rejects(
+      () => cmd(save({ stageLabel: "Final", player1: p78, player2: p79 })),
+      /once the knockout has started/,
+    );
+    await playAll(t);
+    await cmd({ action: "qualify", tournament: t });
+    const shown = async () =>
+      (await getTournament(t))!.matchups.map(
+        (m) => `${m.stage}:${m.player1 === p78 || m.player2 === p78 ? "78" : ""}`,
+      );
+    const status = async (id: string) =>
+      (await sql`select approval_status from knockout_matchups where id=${id}`)[0]
+        ?.approval_status ?? "gone";
+    // League + Knockout: no matchup yet → the public sees the empty state.
+    assert.equal((await getTournament(t))!.matchups.length, 0);
+
+    // Main admin: published immediately, only Top 4 qualifiers, two different players.
+    const { id: semi1 } = (await cmd(
+      save({ stageLabel: "Semi-Final 1", player1: p78, player2: p81 }),
+    )) as { id: string };
+    assert.equal(await status(semi1), "published");
+    assert.deepEqual(await shown(), ["Semi-Final 1:78"]);
+    await assert.rejects(
+      () => cmd(save({ stageLabel: "Final", player1: p78, player2: p82 })),
+      /Top 4 qualifiers/,
+    );
+    await assert.rejects(
+      () => cmd(save({ stageLabel: "Final", player1: p78, player2: p78 })),
+      /two different players/,
+    );
+    await cmd(
+      save({ id: semi1, stageLabel: "Semi-Final 1", player1: p78, player2: p81, sortOrder: 0 }),
+    );
+
+    // Coordinator: a proposal is saved as pending and stays off the website.
+    const { id: semi2 } = (await asCoordinator(
+      save({ stageLabel: "Semi-Final 2", player1: p79, player2: p80 }),
+    )) as { id: string };
+    assert.equal(await status(semi2), "pending_publish");
+    assert.deepEqual(await shown(), ["Semi-Final 1:78"]);
+    // ...and can never approve, publish or change a published matchup.
+    await assert.rejects(
+      () =>
+        asCoordinator({ action: "matchup_review", tournament: t, id: semi2, decision: "approve" }),
+      forbidden,
+    );
+    await assert.rejects(
+      () =>
+        asCoordinator(save({ id: semi1, stageLabel: "Final", player1: p78, player2: p81 })),
+      forbidden,
+    );
+    // The same through the API entry point: review needs the "tournaments"
+    // operation, which a coordinator never has.
+    const coordinatorActor = {
+      ...coordinator,
+      operations: ["results"],
+      tournaments: ["*"],
+    };
+    const asCoordinatorApi = async (operation: string, scope: string) => {
+      if (!allowed(coordinatorActor, operation as never, scope))
+        throw new HttpError(403, "Not allowed.");
+      return coordinatorActor;
+    };
+    await assert.rejects(
+      () =>
+        execute(
+          { action: "matchup_review", tournament: t, id: semi2, decision: "approve" },
+          asCoordinatorApi,
+        ),
+      forbidden,
+    );
+    // A coordinator edits their own pending proposal.
+    await asCoordinator(
+      save({ id: semi2, stageLabel: "Semi-Final 2", player1: p80, player2: p79 }),
+    );
+    assert.equal(await status(semi2), "pending_publish");
+    // Main admin approves: it appears on the website.
+    await cmd({ action: "matchup_review", tournament: t, id: semi2, decision: "approve" });
+    assert.equal(await status(semi2), "published");
+    assert.deepEqual(await shown(), ["Semi-Final 1:78", "Semi-Final 2:"]);
+
+    // A rejected proposal is removed and never shown.
+    const { id: proposal } = (await execute(
+      save({ stageLabel: "Final", player1: p78, player2: p79 }),
+      asCoordinatorApi,
+    )) as { id: string };
+    assert.equal(await status(proposal), "pending_publish");
+    await cmd({ action: "matchup_review", tournament: t, id: proposal, decision: "reject" });
+    assert.equal(await status(proposal), "gone");
+    assert.equal((await shown()).length, 2);
+
+    // A coordinator's removal request keeps the matchup public until approved.
+    await asCoordinator({ action: "matchup_delete", tournament: t, id: semi1 });
+    assert.equal(await status(semi1), "pending_delete");
+    assert.deepEqual(await shown(), ["Semi-Final 1:78", "Semi-Final 2:"]);
+    await assert.rejects(
+      () => asCoordinator({ action: "matchup_delete", tournament: t, id: semi1 }),
+      /already waiting/,
+    );
+    // Rejecting the removal keeps it published; approving it removes it.
+    await cmd({ action: "matchup_review", tournament: t, id: semi1, decision: "reject" });
+    assert.equal(await status(semi1), "published");
+    await asCoordinator({ action: "matchup_delete", tournament: t, id: semi1 });
+    await cmd({ action: "matchup_review", tournament: t, id: semi1, decision: "approve" });
+    assert.deepEqual(await shown(), ["Semi-Final 2:"]);
+    // Main admin deletes directly.
+    await cmd({ action: "matchup_delete", tournament: t, id: semi2 });
+    assert.deepEqual(await shown(), []);
+
+    // Everything is in the activity log.
+    const log = (
+      await sql`select summary from audit_event where tournament_id=${t} and action like 'matchup_%' order by id`
+    ).map((l) => l.summary);
+    for (const s of [
+      "Published knockout matchup",
+      "Edited knockout matchup",
+      "Proposed knockout matchup (awaiting main-admin approval)",
+      "Approved and published proposed knockout matchup",
+      "Rejected proposed knockout matchup",
+      "Requested removal of knockout matchup (stays public until a main admin approves)",
+      "Approved removal of knockout matchup",
+      "Deleted knockout matchup",
+    ])
+      assert(log.includes(s), s);
+
+    // Step back Knockout → League deletes the matchups in the same transaction.
+    await cmd(save({ stageLabel: "Final", player1: p78, player2: p79 }));
+    await asCoordinator(save({ stageLabel: "3rd Place", player1: p80, player2: p81 }));
+    await cmd({ action: "step_back", tournament: t, from: "knockout", reason: REASON });
+    assert.equal(
+      (await sql`select count(*)::int n from knockout_matchups where tournament_id=${t}`)[0].n,
+      0,
+    );
+    const [back] =
+      await sql`select before_value from audit_event where tournament_id=${t} and action='step_back' order by id desc limit 1`;
+    assert.equal(back.before_value.matchups.length, 2);
+    // Matchups need the knockout again.
+    await assert.rejects(
+      () => cmd(save({ stageLabel: "Final", player1: p78, player2: p79 })),
+      /once the knockout has started/,
+    );
+  },
+);
+
+test(
+  "Dual crown: League Winner and Knockout Cup are separate honours, counted in careers only once completed",
+  { skip },
+  async () => {
+    const { getRecords } = await import("../src/lib/records");
+    const { getChampionsTournament } = await import("../src/lib/champions");
+    const t = await runningLeague("Crown Cup", "league_knockout", [
+      83, 84, 85, 97, 98,
+    ]);
+    const [p83, p84, p85] = await Promise.all(["P83", "P84", "P85"].map(idOf));
+    await playAll(t); // P83 tops the league
+    await cmd({ action: "qualify", tournament: t });
+    const code83 = await codeOf("P83");
+    const honours = async () => {
+      const profile = (await getProfile(code83))!;
+      const record = (await getRecords())!.players.find((p) => p.id === p83)!;
+      return {
+        gold: profile.trophies.gold,
+        leagueWinner: profile.trophies.leagueWinner,
+        careerLeagueWinner: profile.career.find((c) => c.id === t)!.leagueWinner,
+        titles: record.titles,
+        leagueWins: record.leagueWins,
+        hall: (await getRecords())!.hall.find((h) => h.id === t)?.leagueWinner?.name ?? null,
+        champions: (await getChampionsTournament(t))!.leagueWinner,
+      };
+    };
+    // During the knockout: League Winner on the live tournament (and so the
+    // homepage), but not in any career total, ranking or Hall of Fame.
+    const live = (await getTournament(t))!;
+    assert.equal(live.leagueWinner, p83);
+    assert.equal(live.qualified.length, 4);
+    assert(
+      (await listTournaments())!.live.some((x) => x.id === t && x.status === "knockout"),
+    );
+    assert.deepEqual(await honours(), {
+      gold: 0,
+      leagueWinner: 0,
+      careerLeagueWinner: false,
+      titles: 0,
+      leagueWins: 0,
+      hall: null,
+      champions: null,
+    });
+
+    // P83 also wins the cup: 1 Champion + 1 League Winner, never 2 titles.
+    await cmd({ action: "podium", tournament: t, places: [p83, p84, p85] });
+    await cmd({ action: "complete", tournament: t });
+    assert.deepEqual(await honours(), {
+      gold: 1,
+      leagueWinner: 1,
+      careerLeagueWinner: true,
+      titles: 1,
+      leagueWins: 1,
+      hall: "P83",
+      champions: p83,
+    });
+    const done = (await getTournament(t))!;
+    assert.deepEqual(done.podium, [p83, p84, p85]);
+    assert.equal(done.leagueWinner, p83);
+
+    // Stepping back hides both honours again at once; careers are untouched.
+    await cmd({ action: "step_back", tournament: t, from: "completed", reason: REASON });
+    const back = await honours();
+    assert.equal(back.gold, 0);
+    assert.equal(back.leagueWinner, 0);
+    assert.equal(back.leagueWins, 0);
+    assert.equal((await getTournament(t))!.leagueWinner, p83, "still shown live");
+    await cmd({ action: "complete", tournament: t });
+    assert.equal((await honours()).leagueWinner, 1);
+
+    // League only: the champion is the only honour, no separate League Winner.
+    const [league] = await sql`select id from tournament where name='Table League'`;
+    const leagueOnly = (await getTournament(league.id))!;
+    assert.equal(leagueOnly.leagueWinner, null);
+    const code60 = await codeOf("P60");
+    assert.equal((await getProfile(code60))!.trophies.leagueWinner, 0);
+    assert.equal(
+      (await getRecords())!.players.find((p) => p.code === code60)!.leagueWins,
+      0,
+    );
+  },
+);
+
 // Kept last, with one health report at the very end: on the local PGlite
 // harness a health report can desync the single shared session (seen on main
 // too); CI's real PostgreSQL is unaffected.

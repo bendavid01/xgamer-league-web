@@ -7,6 +7,7 @@ import AutoRefresh from "@/components/AutoRefresh";
 import LiveChannels from "@/components/live/LiveChannels";
 import LiveHeader from "@/components/live/LiveHeader";
 import TournamentTile from "@/components/TournamentTile";
+import KnockoutBoard, { CupAndLeague } from "@/components/KnockoutBoard";
 import RoundList, { type HubRound } from "@/components/hub/RoundList";
 import {
   getTournament,
@@ -148,6 +149,19 @@ export default async function Tournaments({
           </Link>
         )}
       </header>
+      {data && t.status === "knockout" && (
+        // From "Confirm Top N" until the cup is decided: on every tab.
+        <div className="mb-6">
+          <KnockoutBoard
+            qualified={data.qualified}
+            leagueWinner={data.leagueWinner}
+            matchups={data.matchups}
+            who={who}
+            qualifiers={t.qualifiers}
+            headingId="knockout-stage"
+          />
+        </div>
+      )}
       <nav className="hub-tabs" aria-label="Tournament sections">
         {TABS.map(([k, label]) => (
           <Link
@@ -194,20 +208,30 @@ export default async function Tournaments({
         )
       ) : tab === "standings" ? (
         <div className="space-y-6">
-          {data.podium[0] && <PodiumStrip podium={data.podium} who={who} />}
-          {format === "league_knockout" && qualified.size > 0 && (
-            <section className="panel p-5">
-              <h3 className="font-bold text-lg">
-                Qualified for the knockout{" "}
-                <span className="text-slate-400 font-normal">
-                  (played in the eFootball app)
-                </span>
-              </h3>
-              <p className="mt-2 text-slate-300">
-                {[...qualified].map((id) => who(id).name).join(" · ")}
-              </p>
-            </section>
-          )}
+          {data.podium[0] &&
+            (format === "league_knockout" ? (
+              // Two separate honours, side by side: never one title.
+              <CupAndLeague
+                podium={data.podium}
+                leagueWinner={data.leagueWinner}
+                who={who}
+              />
+            ) : (
+              <PodiumStrip podium={data.podium} who={who} />
+            ))}
+          {t.status === "completed" &&
+            (data.matchups.length > 0 || qualified.size > 0) && (
+              // The season's record: who qualified and who met whom.
+              <KnockoutBoard
+                qualified={data.qualified}
+                leagueWinner={null}
+                matchups={data.matchups}
+                who={who}
+                qualifiers={t.qualifiers}
+                finished
+                headingId="knockout-record"
+              />
+            )}
           {knockoutOnly ? (
             !data.podium[0] && <KnockoutNote />
           ) : (
