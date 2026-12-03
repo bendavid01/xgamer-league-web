@@ -213,6 +213,18 @@ test("Season Summary: players, scored matches and goals; unscored fixtures ignor
     matchesPlayed: 3,
     totalGoals: 8,
   });
+  // Knockout-only is played in the eFootball app: unknown, never a false 0.
+  assert.deepEqual(seasonSummary(players, [], "knockout"), {
+    players: 4,
+    matchesPlayed: null,
+    totalGoals: null,
+  });
+  // League + Knockout: the league stage's scored matches.
+  assert.deepEqual(seasonSummary(players, fixtures, "league_knockout"), {
+    players: 4,
+    matchesPlayed: 3,
+    totalGoals: 8,
+  });
   // Same count as the Records tab.
   assert.equal(
     seasonSummary(players, fixtures).matchesPlayed,

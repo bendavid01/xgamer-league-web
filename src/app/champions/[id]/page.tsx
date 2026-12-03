@@ -94,6 +94,9 @@ export default async function TournamentChampions({
   );
   const r = data.records;
   // League + Knockout, completed: the league stage's #1, beside the cup podium.
+  const format = formatChoice(t);
+  // League + Knockout: the counts are the league stage's (knockout scores live in the app).
+  const leagueStage = format === "league_knockout";
   const leagueWinner = data.leagueWinner
     ? (byId.get(data.leagueWinner) ?? null)
     : null;
@@ -134,18 +137,24 @@ export default async function TournamentChampions({
               <dd>{data.summary.players}</dd>
             </div>
             <div>
-              <dt>Matches played</dt>
-              <dd>{data.summary.matchesPlayed}</dd>
+              <dt>{leagueStage ? "League matches played" : "Matches played"}</dt>
+              <dd>{data.summary.matchesPlayed ?? "—"}</dd>
             </div>
             <div>
-              <dt>Goals scored</dt>
-              <dd>{data.summary.totalGoals}</dd>
+              <dt>{leagueStage ? "League goals scored" : "Goals scored"}</dt>
+              <dd>{data.summary.totalGoals ?? "—"}</dd>
             </div>
             <div>
               <dt>Format</dt>
-              <dd className="is-text">{FORMAT_SHORT[formatChoice(t)]}</dd>
+              <dd className="is-text">{FORMAT_SHORT[format]}</dd>
             </div>
           </dl>
+          {data.summary.matchesPlayed === null && (
+            <p className="champ-summary-note">
+              Knockout matches are played in the eFootball app, so their scores
+              are not recorded here.
+            </p>
+          )}
         </section>
 
         <nav className="champ-tabs" aria-label="Tournament records">

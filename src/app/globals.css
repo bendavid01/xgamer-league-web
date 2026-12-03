@@ -3086,6 +3086,7 @@ a:hover .champ-chev, a:focus-visible .champ-chev { transform: translateX(3px); c
 .champ-summary-grid dt { font-size: 13px; color: #94a3b8; }
 .champ-summary-grid dd { font-size: 26px; font-weight: 900; line-height: 1.1; color: #fff; font-variant-numeric: tabular-nums; }
 .champ-summary-grid dd.is-text { font-size: 17px; line-height: 1.5; overflow-wrap: anywhere; }
+.champ-summary-note { margin-top: 10px; font-size: 13px; color: #94a3b8; }
 @media (min-width: 640px) {
   .champ-summary { padding: 16px 20px 18px; }
   .champ-summary-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }

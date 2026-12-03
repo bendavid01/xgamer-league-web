@@ -4,7 +4,7 @@ import {
   type PublicFixture,
   type PublicTournament,
 } from "./tournaments";
-import { formatChoice } from "./labels";
+import { formatChoice, type FormatChoice } from "./labels";
 
 /** Statuses of a season that is running: registration, league or knockout. */
 const ACTIVE: PublicTournament["status"][] = ["open", "locked", "league", "knockout"];
@@ -221,9 +221,18 @@ export type TournamentRecords = ReturnType<typeof tournamentRecords>;
 
 /**
  * Season Summary strip: approved participants, scored league matches and the
- * goals in them. Unscored fixtures count for nothing.
+ * goals in them. Unscored fixtures count for nothing. A Knockout-only cup is
+ * played in the eFootball app and records no scores here, so its match and
+ * goal counts are unknown (null), never a false 0. For League + Knockout the
+ * counts cover the league stage.
  */
-export function seasonSummary(players: readonly unknown[], fixtures: Fixture[]) {
+export function seasonSummary(
+  players: readonly unknown[],
+  fixtures: Fixture[],
+  format: FormatChoice = "league",
+) {
+  if (format === "knockout")
+    return { players: players.length, matchesPlayed: null, totalGoals: null };
   const games = officialOrder(fixtures);
   return {
     players: players.length,
@@ -265,7 +274,7 @@ export const getChampionsTournament = cache(async (id: string) => {
     official,
     rounds: new Set(data.fixtures.map((f) => f.round)).size,
     records: tournamentRecords(data.players, data.fixtures),
-    summary: seasonSummary(data.players, data.fixtures),
+    summary: seasonSummary(data.players, data.fixtures, formatChoice(t)),
     status: Object.fromEntries(
       data.players.map((p) => [
         p.id,
