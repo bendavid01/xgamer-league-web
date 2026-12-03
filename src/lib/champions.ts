@@ -13,10 +13,14 @@ const ACTIVE: PublicTournament["status"][] = ["open", "locked", "league", "knock
  * The /champions landing: trophy cards for completed tournaments only (newest
  * season first; no season last, then the list's own newest-first order), and
  * the running seasons for the slim "live now" line. Drafts appear in neither.
+ * `unconfirmed`: completed seasons without an official champion yet, listed in
+ * the Hall of Fame after the champions. A running season is never a Hall of
+ * Fame row; the live line covers it.
  * The list is already limited to published, not-deleted tournaments.
  */
 export function championsLanding(
   list: { live: PublicTournament[]; past: PublicTournament[] } | null,
+  officialIds: ReadonlySet<string> = new Set(),
 ) {
   const completed = (list?.past ?? [])
     .filter((t) => t.status === "completed")
@@ -27,7 +31,8 @@ export function championsLanding(
     )
     .map(({ t }) => t);
   const live = (list?.live ?? []).filter((t) => ACTIVE.includes(t.status));
-  return { completed, live };
+  const unconfirmed = completed.filter((t) => !officialIds.has(t.id));
+  return { completed, live, unconfirmed };
 }
 
 /**

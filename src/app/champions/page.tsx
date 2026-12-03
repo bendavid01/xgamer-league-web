@@ -60,20 +60,11 @@ export default async function Champions() {
         </div>
       </div>
     );
-  const tournaments = [
-    ...(list?.live ?? []),
-    ...(list?.upcoming ?? []),
-    ...(list?.past ?? []),
-  ];
-  // Trophy cards only for finished tournaments; running seasons get one slim line.
-  const { completed, live } = championsLanding(list);
-  const official = new Set(records.hall.map((h) => h.id));
-  // No official champion yet: still being played, or finished but final positions not confirmed.
-  const undecided = tournaments.filter(
-    (t) =>
-      t.status === "league" ||
-      t.status === "knockout" ||
-      (t.status === "completed" && !official.has(t.id)),
+  // Hall of Fame and trophy cards: completed seasons only. A running season
+  // gets the one slim live line instead, never a Hall of Fame row.
+  const { completed, live, unconfirmed } = championsLanding(
+    list,
+    new Set(records.hall.map((h) => h.id)),
   );
 
   return (
@@ -93,7 +84,7 @@ export default async function Champions() {
               </p>
             </div>
           </div>
-          {records.hall.length || undecided.length ? (
+          {records.hall.length || unconfirmed.length ? (
             <ul className="champ-fame-list">
               {records.hall.map((h) => {
                 const champion = h.places[0];
@@ -134,7 +125,7 @@ export default async function Champions() {
                   </li>
                 );
               })}
-              {undecided.map((t) => (
+              {unconfirmed.map((t) => (
                 <li key={t.id}>
                   <Link
                     href={`/champions/${t.id}`}
@@ -146,9 +137,7 @@ export default async function Champions() {
                     <span className="champ-fame-info">
                       <span className="champ-fame-name">{t.label}</span>
                       <span className="champ-fame-sub">
-                        {t.status === "completed"
-                          ? "Finished — champion not confirmed yet"
-                          : "In progress — champion not decided"}
+                        Finished — champion not confirmed yet
                       </span>
                     </span>
                     <ChevronRight className="champ-chev" aria-hidden="true" />
@@ -158,7 +147,7 @@ export default async function Champions() {
             </ul>
           ) : (
             <p className="champ-fame-empty">
-              No champions yet. Winners appear here when a tournament finishes.
+              No completed seasons yet.
             </p>
           )}
         </section>

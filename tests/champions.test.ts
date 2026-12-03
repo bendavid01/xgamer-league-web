@@ -184,10 +184,22 @@ test("/champions: trophy grid is completed only, newest season first; live line 
   assert.ok(!completed.some((t) => list.live.includes(t) || list.upcoming.includes(t)));
   // A stray status in the wrong group is still filtered by its real status.
   const mixed = championsLanding({ live: [T("x", "completed", 9)], past: [T("y", "league", 8)] });
-  assert.deepEqual(mixed, { completed: [], live: [] });
+  assert.deepEqual(mixed, { completed: [], live: [], unconfirmed: [] });
+  // Hall of Fame rows: completed only. Seasons with an official champion come
+  // from records; the rest of the completed ones are "not confirmed yet" rows.
+  // A running season is never a Hall of Fame row (the live line covers it).
+  const hall = championsLanding(list, new Set(["s1", "s3"]));
+  assert.deepEqual(hall.unconfirmed.map((t) => t.id), ["s2", "old"]);
+  assert.ok(hall.unconfirmed.every((t) => t.status === "completed"));
+  assert.deepEqual(championsLanding(list).unconfirmed.map((t) => t.id), ["s3", "s2", "s1", "old"]);
+  // Only a running season: no Hall of Fame rows (empty state), just the live line.
+  const onlyLive = championsLanding({ live: [T("s4", "league", 4)], past: [] });
+  assert.deepEqual(onlyLive.unconfirmed, []);
+  assert.deepEqual(onlyLive.live.map((t) => t.id), ["s4"]);
   // Nothing published (or the database unavailable): nothing to show, no banner.
-  assert.deepEqual(championsLanding(null), { completed: [], live: [] });
-  assert.deepEqual(championsLanding({ live: [], past: [] }), { completed: [], live: [] });
+  const none = { completed: [], live: [], unconfirmed: [] };
+  assert.deepEqual(championsLanding(null), none);
+  assert.deepEqual(championsLanding({ live: [], past: [] }), none);
 });
 
 test("Season Summary: players, scored matches and goals; unscored fixtures ignored; zero-match season", () => {
