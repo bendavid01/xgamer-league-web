@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -43,6 +44,8 @@ type Tab = (typeof TABS)[number]["key"];
 const initials = (name: string) => name.slice(0, 2).toUpperCase();
 const signed = (n: number) => (n > 0 ? `+${n}` : String(n));
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z]+/g, "-");
+/** Step in the one-shot entrance (CSS .champ-rise): header, summary, then cards. */
+const rise = (step: number) => ({ "--rise": step }) as CSSProperties;
 
 export async function generateMetadata({
   params,
@@ -101,7 +104,7 @@ export default async function TournamentChampions({
         <Link href="/champions" className="hub-back">
           <ArrowLeft size={16} aria-hidden="true" /> Back to Champions
         </Link>
-        <header className="champ-hero">
+        <header className="champ-hero champ-rise" style={rise(0)}>
           <span className="champ-emblem" aria-hidden="true" />
           <div className="min-w-0">
             <h1 className="champ-title">{t.competition ?? t.name}</h1>
@@ -116,6 +119,34 @@ export default async function TournamentChampions({
             </p>
           </div>
         </header>
+
+        <section
+          className="champ-summary champ-rise"
+          style={rise(1)}
+          aria-labelledby="summary-h"
+        >
+          <h2 id="summary-h" className="champ-summary-title">
+            {finished ? "Season summary" : "Season so far"}
+          </h2>
+          <dl className="champ-summary-grid">
+            <div>
+              <dt>Players competed</dt>
+              <dd>{data.summary.players}</dd>
+            </div>
+            <div>
+              <dt>Matches played</dt>
+              <dd>{data.summary.matchesPlayed}</dd>
+            </div>
+            <div>
+              <dt>Goals scored</dt>
+              <dd>{data.summary.totalGoals}</dd>
+            </div>
+            <div>
+              <dt>Format</dt>
+              <dd className="is-text">{FORMAT_SHORT[formatChoice(t)]}</dd>
+            </div>
+          </dl>
+        </section>
 
         <nav className="champ-tabs" aria-label="Tournament records">
           {TABS.map(({ key, label, Icon }) => (
@@ -155,7 +186,8 @@ export default async function TournamentChampions({
                   return (
                     <li
                       key={n}
-                      className={`champ-place champ-place-${n}`}
+                      className={`champ-place champ-place-${n} champ-rise`}
+                      style={rise(1 + n)}
                       tabIndex={0}
                     >
                       <div className="champ-place-card">
@@ -208,7 +240,8 @@ export default async function TournamentChampions({
               </ol>
               {leagueWinner && (
                 <section
-                  className="ko-honour ko-honour-league mt-6"
+                  className="ko-honour ko-honour-league mt-6 champ-rise"
+                  style={rise(5)}
                   aria-labelledby="league-winner-h"
                 >
                   <h3 id="league-winner-h" className="ko-honour-title">
@@ -227,7 +260,8 @@ export default async function TournamentChampions({
             </section>
           ) : (
             <section
-              className="champ-panel champ-pending"
+              className="champ-panel champ-pending champ-rise"
+              style={rise(2)}
               aria-labelledby="pending-h"
             >
               <LaurelTrophy tone="muted" className="champ-pending-art" />
@@ -241,7 +275,11 @@ export default async function TournamentChampions({
           ))}
 
         {tab === "players" && (
-          <section className="champ-panel" aria-labelledby="players-h">
+          <section
+            className="champ-panel champ-rise"
+            style={rise(2)}
+            aria-labelledby="players-h"
+          >
             <div className="champ-panel-head">
               <div>
                 <h2 id="players-h">Tournament Participants</h2>
@@ -318,7 +356,11 @@ export default async function TournamentChampions({
         )}
 
         {tab === "records" && (
-          <section className="champ-panel" aria-labelledby="records-h">
+          <section
+            className="champ-panel champ-rise"
+            style={rise(2)}
+            aria-labelledby="records-h"
+          >
             <div className="champ-panel-head">
               <div>
                 <h2 id="records-h">Tournament Records</h2>

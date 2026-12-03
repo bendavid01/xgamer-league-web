@@ -2846,10 +2846,11 @@ a.hub-name:hover {
   right: 0;
   bottom: 0;
   width: 46%;
-  background: url("/images/xgamer-crest-mobile.webp") 62% 50% / auto 128% no-repeat;
+  /* The whole crest, contained and inset: every letter inside the tile. */
+  background: url("/images/xgamer-crest-thumb.webp") right 10px center / auto 88% no-repeat;
   opacity: 0.16;
-  -webkit-mask-image: linear-gradient(90deg, transparent, #000 55%);
-  mask-image: linear-gradient(90deg, transparent, #000 55%);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 22%);
+  mask-image: linear-gradient(90deg, transparent, #000 22%);
   transition: opacity 0.2s;
 }
 .xg-tile:hover .xg-tile-crest { opacity: 0.26; }
@@ -3054,6 +3055,43 @@ a.hub-name:hover {
 .champ-chev { flex: none; width: 20px; height: 20px; color: #cbd5e1; transition: transform 0.15s ease, color 0.15s ease; }
 a:hover .champ-chev, a:focus-visible .champ-chev { transform: translateX(3px); color: #fff; }
 .champ-count { font-size: 14px; color: #94a3b8; white-space: nowrap; }
+.champ-home, .champ { --champ-ease: cubic-bezier(0.22, 1, 0.36, 1); }
+
+/* One-shot entrance on a season page: header, summary, then the cards (55ms apart).
+   Fill "backwards" only, so nothing stays transformed and hover/focus styles keep working;
+   content is never hidden by base styles, and it is clickable from the first frame. */
+@keyframes champ-rise { from { opacity: 0; translate: 0 10px; } }
+.champ-rise { animation: champ-rise 320ms var(--champ-ease) calc(var(--rise, 0) * 55ms) backwards; }
+
+/* Slim "live now" line between the Hall of Fame and the completed grid (static dot, no pulse). */
+.champ-live { display: grid; gap: 8px; margin-top: 16px; }
+.champ-live-row { display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 9px 16px; border-radius: 14px; border: 1px solid rgba(52, 211, 153, 0.32); background: linear-gradient(90deg, rgba(16, 185, 129, 0.1), rgba(10, 16, 28, 0.6) 70%); font-size: 15px; color: #d1fae5; transition: border-color 0.2s var(--champ-ease), background 0.2s var(--champ-ease); }
+.champ-live-row:hover, .champ-live-row:focus-visible { border-color: rgba(52, 211, 153, 0.7); background: linear-gradient(90deg, rgba(16, 185, 129, 0.16), rgba(10, 16, 28, 0.6) 70%); }
+.champ-live-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: #34d399; box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.18), 0 0 10px rgba(52, 211, 153, 0.7); }
+.champ-live-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.champ-live-text b { color: #fff; font-weight: 800; }
+.champ-live-go { flex: none; font-size: 14px; font-weight: 700; color: #6ee7b7; white-space: nowrap; transition: color 0.2s var(--champ-ease); }
+.champ-live-row:hover .champ-live-go { color: #fff; }
+@media (max-width: 479px) {
+  .champ-live-row { flex-wrap: wrap; row-gap: 4px; }
+  .champ-live-text { flex-basis: calc(100% - 19px); }
+  .champ-live-go { margin-left: 19px; }
+}
+
+/* Season Summary strip (season page, above the tabs) */
+.champ-summary { margin-top: 20px; padding: 14px 16px 16px; border-radius: 18px; border: 1px solid #1f2a3d; background: linear-gradient(180deg, #0c1322, #0a0f1b); }
+.champ-summary-title { font-size: 12px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: #a5b4fc; }
+.champ-summary-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+.champ-summary-grid > div { display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: 2px; min-width: 0; padding: 10px 12px; border-radius: 12px; background: rgba(148, 163, 184, 0.06); }
+.champ-summary-grid dt { font-size: 13px; color: #94a3b8; }
+.champ-summary-grid dd { font-size: 26px; font-weight: 900; line-height: 1.1; color: #fff; font-variant-numeric: tabular-nums; }
+.champ-summary-grid dd.is-text { font-size: 17px; line-height: 1.5; overflow-wrap: anywhere; }
+@media (min-width: 640px) {
+  .champ-summary { padding: 16px 20px 18px; }
+  .champ-summary-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .champ-summary-grid dd { font-size: 30px; }
+  .champ-summary-grid dd.is-text { font-size: 18px; line-height: 1.67; }
+}
 
 /* Hall of Fame */
 .champ-fame { overflow: hidden; border-radius: 20px; border: 1px solid rgba(167, 139, 250, 0.55); background: radial-gradient(120% 140% at 0% 0%, rgba(124, 58, 237, 0.26), transparent 55%), linear-gradient(115deg, #100e2a 0%, #171238 55%, #23104d 100%); box-shadow: 0 18px 40px -26px rgba(124, 58, 237, 0.75); }
@@ -3063,8 +3101,8 @@ a:hover .champ-chev, a:focus-visible .champ-chev { transform: translateX(3px); c
 .champ-fame-text { margin-top: 3px; font-size: 15px; color: #d8d4fb; }
 .champ-fame-list { border-top: 1px solid rgba(167, 139, 250, 0.24); }
 .champ-fame-list li + li { border-top: 1px solid rgba(167, 139, 250, 0.14); }
-.champ-fame-row { display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 10px 18px; transition: background 0.15s ease; }
-.champ-fame-row:hover, .champ-fame-row:focus-visible { background: rgba(167, 139, 250, 0.1); }
+.champ-fame-row { display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 10px 18px; transition: background 0.2s var(--champ-ease), box-shadow 0.2s var(--champ-ease); }
+.champ-fame-row:hover, .champ-fame-row:focus-visible { background: rgba(167, 139, 250, 0.1); box-shadow: inset 3px 0 0 rgba(196, 181, 253, 0.85); }
 .champ-fame-icon { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: rgba(250, 204, 21, 0.14); color: #facc15; }
 .champ-fame-icon svg { width: 18px; height: 18px; }
 .champ-fame-row.is-pending .champ-fame-icon { background: rgba(148, 163, 184, 0.12); color: #94a3b8; }
@@ -3080,9 +3118,10 @@ a:hover .champ-chev, a:focus-visible .champ-chev { transform: translateX(3px); c
 .champ-block-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .champ-h2 { font-size: clamp(1.3rem, 3vw, 1.6rem); font-weight: 900; color: #fff; }
 .champ-cards { display: grid; gap: 12px; }
-.champ-tcard { display: grid; grid-template-columns: 88px minmax(0, 1fr) auto; align-items: center; gap: 14px; min-height: 128px; padding: 12px 14px 12px 12px; border-radius: 18px; border: 1px solid rgba(34, 211, 238, 0.42); background: linear-gradient(110deg, #0b1727 0%, #0a1220 60%, #0b1322 100%); overflow: hidden; transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease; }
-.champ-tcard:hover, .champ-tcard:focus-visible { border-color: rgba(34, 211, 238, 0.9); box-shadow: 0 14px 34px -22px rgba(34, 211, 238, 0.75); transform: translateY(-1px); }
-.champ-tcard-art { align-self: stretch; min-height: 88px; border-radius: 12px; background: url("/images/xgamer-crest-mobile.webp") 50% 46% / cover no-repeat; box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.14); }
+.champ-tcard { display: grid; grid-template-columns: 88px minmax(0, 1fr) auto; align-items: center; gap: 14px; min-height: 128px; padding: 12px 14px 12px 12px; border-radius: 18px; border: 1px solid rgba(34, 211, 238, 0.42); background: linear-gradient(110deg, #0b1727 0%, #0a1220 60%, #0b1322 100%); overflow: hidden; transition: border-color 0.22s var(--champ-ease), box-shadow 0.22s var(--champ-ease), transform 0.22s var(--champ-ease); }
+.champ-tcard:hover, .champ-tcard:focus-visible { border-color: rgba(34, 211, 238, 0.9); box-shadow: 0 16px 36px -22px rgba(34, 211, 238, 0.8); transform: translateY(-2px); }
+/* A square, pre-cropped 480px crest (3x the largest tile) shown whole: never cropped, never upscaled. */
+.champ-tcard-art { width: 100%; aspect-ratio: 1; border-radius: 12px; background: #0b1020 url("/images/xgamer-crest-thumb.webp") center / contain no-repeat; box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.16); }
 .champ-tcard-body { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
 .champ-tcard-name { font-size: clamp(1.1rem, 2.6vw, 1.45rem); font-weight: 900; line-height: 1.2; color: #fff; overflow-wrap: anywhere; }
 .champ-tcard-format { font-size: 15px; color: #cbd5e1; }
@@ -3090,14 +3129,12 @@ a:hover .champ-chev, a:focus-visible .champ-chev { transform: translateX(3px); c
 .champ-tcard-season svg { width: 15px; height: 15px; color: #94a3b8; }
 .champ-tcard-go { display: inline-flex; }
 @media (min-width: 640px) {
-  .champ-tcard { grid-template-columns: 160px minmax(0, 1fr) auto; min-height: 150px; padding: 0 20px 0 0; gap: 20px; }
-  .champ-tcard-art { min-height: 150px; border-radius: 0; box-shadow: none; -webkit-mask-image: linear-gradient(90deg, #000 72%, transparent); mask-image: linear-gradient(90deg, #000 72%, transparent); }
+  .champ-tcard { grid-template-columns: 124px minmax(0, 1fr) auto; min-height: 150px; padding: 13px 20px 13px 13px; gap: 20px; }
 }
 /* Desktop: same-size tiles up to 400px wide, at most two per row. One tournament stays compact. */
 @media (min-width: 768px) {
   .champ-cards { grid-template-columns: repeat(2, minmax(0, 400px)); }
-  .champ-tcard { grid-template-columns: 124px minmax(0, 1fr) auto; min-height: 156px; padding: 0 16px 0 0; gap: 16px; }
-  .champ-tcard-art { min-height: 156px; }
+  .champ-tcard { grid-template-columns: 116px minmax(0, 1fr) auto; min-height: 142px; padding: 13px 16px 13px 13px; gap: 16px; }
   .champ-tcard-name { font-size: 1.25rem; }
 }
 
@@ -3126,7 +3163,7 @@ a:hover .champ-chev, a:focus-visible .champ-chev { transform: translateX(3px); c
 
 /* Tournament page */
 .champ-hero { display: flex; align-items: center; gap: 16px; margin-top: 12px; }
-.champ-emblem { flex: none; width: 84px; height: 84px; border-radius: 20px; background: url("/images/xgamer-crest-mobile.webp") 50% 46% / cover no-repeat; box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.16), 0 12px 28px -16px rgba(167, 139, 250, 0.8); }
+.champ-emblem { flex: none; width: 84px; height: 84px; border-radius: 20px; background: #0b1020 url("/images/xgamer-crest-thumb.webp") center / contain no-repeat; box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.16), 0 12px 28px -16px rgba(167, 139, 250, 0.8); }
 .champ-title { font-size: clamp(1.55rem, 4.6vw, 2.6rem); font-weight: 900; line-height: 1.08; color: #fff; overflow-wrap: anywhere; }
 .champ-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; font-size: 15px; color: #cbd5e1; }
 @media (min-width: 640px) { .champ-hero { gap: 24px; } .champ-emblem { width: 116px; height: 116px; border-radius: 24px; } }
@@ -3251,6 +3288,8 @@ a:hover .champ-chev, a:focus-visible .champ-chev { transform: translateX(3px); c
 @media (prefers-reduced-motion: reduce) {
   .champ-tcard, .champ-chev, .champ-action, .champ-fame-row, .champ-roster-row, .champ-link-card, .champ-tab { transition: none; }
   .champ-tcard:hover, a:hover .champ-chev { transform: none; }
+  .champ-rise { animation: none; }
+  .champ-live-row, .champ-live-go { transition: none; }
 }
 
 /* OM: Edit player details */

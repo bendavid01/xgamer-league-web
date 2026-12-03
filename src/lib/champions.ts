@@ -1,6 +1,34 @@
 import { cache } from "react";
-import { getTournament, type PublicFixture } from "./tournaments";
+import {
+  getTournament,
+  type PublicFixture,
+  type PublicTournament,
+} from "./tournaments";
 import { formatChoice } from "./labels";
+
+/** Statuses of a season that is running: registration, league or knockout. */
+const ACTIVE: PublicTournament["status"][] = ["open", "locked", "league", "knockout"];
+
+/**
+ * The /champions landing: trophy cards for completed tournaments only (newest
+ * season first; no season last, then the list's own newest-first order), and
+ * the running seasons for the slim "live now" line. Drafts appear in neither.
+ * The list is already limited to published, not-deleted tournaments.
+ */
+export function championsLanding(
+  list: { live: PublicTournament[]; past: PublicTournament[] } | null,
+) {
+  const completed = (list?.past ?? [])
+    .filter((t) => t.status === "completed")
+    .map((t, i) => ({ t, i }))
+    .sort(
+      (a, b) =>
+        (b.t.season ?? -Infinity) - (a.t.season ?? -Infinity) || a.i - b.i,
+    )
+    .map(({ t }) => t);
+  const live = (list?.live ?? []).filter((t) => ACTIVE.includes(t.status));
+  return { completed, live };
+}
 
 /**
  * Tournament-specific Champions data (XG-009): Podium, Players and Records for
@@ -191,6 +219,19 @@ export function tournamentRecords(players: Who[], fixtures: Fixture[]) {
 
 export type TournamentRecords = ReturnType<typeof tournamentRecords>;
 
+/**
+ * Season Summary strip: approved participants, scored league matches and the
+ * goals in them. Unscored fixtures count for nothing.
+ */
+export function seasonSummary(players: readonly unknown[], fixtures: Fixture[]) {
+  const games = officialOrder(fixtures);
+  return {
+    players: players.length,
+    matchesPlayed: games.length,
+    totalGoals: games.reduce((sum, g) => sum + g.home_score! + g.away_score!, 0),
+  };
+}
+
 /** Status shown on the Players tab — only what OM records support. */
 export function participantStatus(
   t: { status: string; format: string; knockout: boolean },
@@ -224,6 +265,7 @@ export const getChampionsTournament = cache(async (id: string) => {
     official,
     rounds: new Set(data.fixtures.map((f) => f.round)).size,
     records: tournamentRecords(data.players, data.fixtures),
+    summary: seasonSummary(data.players, data.fixtures),
     status: Object.fromEntries(
       data.players.map((p) => [
         p.id,

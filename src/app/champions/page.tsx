@@ -10,6 +10,7 @@ import {
 import { PageTitle, Unavailable } from "@/components/LeagueUI";
 import { LaurelTrophy } from "@/components/ChampionsArt";
 import { getRecords } from "@/lib/records";
+import { championsLanding } from "@/lib/champions";
 import {
   championTitle,
   FORMAT_SHORT,
@@ -26,6 +27,14 @@ export const dynamic = "force-dynamic";
 const SUBTITLE =
   "Hall of Fame · Explore the history of every XGamer competition.";
 export const metadata: Metadata = { title: "Champions", description: SUBTITLE };
+
+/** What the slim live line says, by the season's real status. */
+const LIVE_NOW: Partial<Record<PublicTournament["status"], string>> = {
+  open: "· registration is open",
+  locked: "· starting soon",
+  league: "is live now",
+  knockout: "is live now",
+};
 
 /**
  * Champions landing, tournament-first and compact:
@@ -56,6 +65,8 @@ export default async function Champions() {
     ...(list?.upcoming ?? []),
     ...(list?.past ?? []),
   ];
+  // Trophy cards only for finished tournaments; running seasons get one slim line.
+  const { completed, live } = championsLanding(list);
   const official = new Set(records.hall.map((h) => h.id));
   // No official champion yet: still being played, or finished but final positions not confirmed.
   const undecided = tournaments.filter(
@@ -152,26 +163,48 @@ export default async function Champions() {
           )}
         </section>
 
+        {live.length > 0 && (
+          <ul className="champ-live" aria-label="Live now">
+            {live.map((t) => (
+              <li key={t.id}>
+                <Link
+                  href={`/tournaments?t=${encodeURIComponent(t.id)}`}
+                  className="champ-live-row"
+                >
+                  <span className="champ-live-dot" aria-hidden="true" />
+                  <span className="champ-live-text">
+                    <b>{t.competition ?? t.name}</b>
+                    {t.season ? ` · Season ${t.season}` : ""}{" "}
+                    {LIVE_NOW[t.status]}
+                  </span>
+                  <span className="champ-live-go">
+                    View tournament <span aria-hidden="true">→</span>
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+
         <section aria-labelledby="tournaments" className="champ-block">
           <div className="champ-block-head">
             <h2 id="tournaments" className="champ-h2">
-              Tournaments
+              Completed Tournaments
             </h2>
-            <span className="champ-count">
-              {tournaments.length}{" "}
-              {tournaments.length === 1 ? "tournament" : "tournaments"}
-            </span>
+            <span className="champ-count">{completed.length} completed</span>
           </div>
-          {tournaments.length ? (
+          {completed.length ? (
             <ul className="champ-cards">
-              {tournaments.map((t) => (
+              {completed.map((t) => (
                 <li key={t.id}>
                   <TournamentCard t={t} />
                 </li>
               ))}
             </ul>
           ) : (
-            <p className="notice">No tournament is published yet.</p>
+            <p className="notice">
+              No completed tournaments yet. Finished seasons appear here.
+            </p>
           )}
         </section>
 

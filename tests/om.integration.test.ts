@@ -620,7 +620,9 @@ test(
       "health report writes nothing",
     );
     // Tournament Champions data: podium official only once completed.
-    const { getChampionsTournament } = await import("../src/lib/champions");
+    const { getChampionsTournament, championsLanding } = await import(
+      "../src/lib/champions"
+    );
     const champ = (await getChampionsTournament(s1.id))!;
     assert.equal(champ.official, true);
     assert.equal(champ.status[order[0]], "Champion");
@@ -630,6 +632,28 @@ test(
       false,
       "no podium for an unfinished tournament",
     );
+    // Season Summary strip: the Records tab's scored matches, goals summed from them.
+    assert.equal(champ.summary.players, champ.players.length);
+    assert.equal(champ.summary.matchesPlayed, champ.records.matches);
+    assert(champ.summary.matchesPlayed > 0);
+    assert.equal(
+      champ.summary.totalGoals,
+      Object.values(champ.records.lines).reduce((n, l) => n + l.gf, 0),
+    );
+    // /champions: the finished season is a trophy card; the published draft
+    // (Season 2) is neither a card nor on the live line.
+    const landing = championsLanding(await listTournaments());
+    assert.equal((await tour(s2.id)).status, "draft");
+    assert.deepEqual(
+      [
+        landing.completed.some((t) => t.id === s1.id),
+        landing.live.some((t) => t.id === s1.id),
+        landing.completed.some((t) => t.id === s2.id),
+        landing.live.some((t) => t.id === s2.id),
+      ],
+      [true, false, false, false],
+    );
+    assert.ok(landing.live.every((t) => t.status !== "draft"));
 
     // Delete (type the name), hidden everywhere, then restore.
     await assert.rejects(

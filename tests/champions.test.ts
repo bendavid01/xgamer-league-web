@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { participantStatus, tournamentRecords } from "../src/lib/champions";
+import {
+  championsLanding,
+  participantStatus,
+  seasonSummary,
+  tournamentRecords,
+} from "../src/lib/champions";
+import type { PublicTournament } from "../src/lib/tournaments";
 import { codeNumber, playerCode } from "../src/lib/codes";
 
 const P = (id: string, n: number) => ({
@@ -138,5 +144,78 @@ test("statuses only from recorded facts; podium only when finished", () => {
       [],
     ),
     "Registered",
+  );
+});
+
+const T = (
+  id: string,
+  status: PublicTournament["status"],
+  season: number | null,
+): PublicTournament => ({
+  id,
+  name: "XGamer Pro League",
+  competition: "XGamer Pro League",
+  season,
+  label: id,
+  status,
+  format: "league",
+  knockout: false,
+  qualifiers: 8,
+  legs: 2,
+  starts_on: null,
+  description: null,
+  prize: null,
+  photo: null,
+});
+
+test("/champions: trophy grid is completed only, newest season first; live line takes running seasons", () => {
+  // As listTournaments groups them (published, not deleted): live, upcoming (drafts), past.
+  const list = {
+    live: [T("s4", "league", 4), T("s5", "open", 5), T("s6", "locked", 6), T("cup", "knockout", null)],
+    upcoming: [T("s7", "draft", 7)],
+    past: [T("s1", "completed", 1), T("old", "completed", null), T("s3", "completed", 3), T("s2", "completed", 2)],
+  };
+  const { completed, live } = championsLanding(list);
+  assert.deepEqual(completed.map((t) => t.id), ["s3", "s2", "s1", "old"]);
+  assert.ok(completed.every((t) => t.status === "completed"));
+  assert.deepEqual(live.map((t) => t.id), ["s4", "s5", "s6", "cup"]);
+  // Drafts and completed seasons never reach the live line; running ones never become trophy cards.
+  assert.ok(!live.some((t) => t.status === "draft" || t.status === "completed"));
+  assert.ok(!completed.some((t) => list.live.includes(t) || list.upcoming.includes(t)));
+  // A stray status in the wrong group is still filtered by its real status.
+  const mixed = championsLanding({ live: [T("x", "completed", 9)], past: [T("y", "league", 8)] });
+  assert.deepEqual(mixed, { completed: [], live: [] });
+  // Nothing published (or the database unavailable): nothing to show, no banner.
+  assert.deepEqual(championsLanding(null), { completed: [], live: [] });
+  assert.deepEqual(championsLanding({ live: [], past: [] }), { completed: [], live: [] });
+});
+
+test("Season Summary: players, scored matches and goals; unscored fixtures ignored; zero-match season", () => {
+  assert.deepEqual(seasonSummary(players, []), {
+    players: 4,
+    matchesPlayed: 0,
+    totalGoals: 0,
+  });
+  assert.deepEqual(seasonSummary([], []), {
+    players: 0,
+    matchesPlayed: 0,
+    totalGoals: 0,
+  });
+  const fixtures = [
+    F(1, "a", "b", 3, 1),
+    F(1, "c", "d", 0, 0),
+    F(2, "a", "c", 2, 2),
+    F(2, "b", "d", null, null), // not played yet
+    F(3, "a", "d", 1, null), // half-entered: not a result
+  ];
+  assert.deepEqual(seasonSummary(players, fixtures), {
+    players: 4,
+    matchesPlayed: 3,
+    totalGoals: 8,
+  });
+  // Same count as the Records tab.
+  assert.equal(
+    seasonSummary(players, fixtures).matchesPlayed,
+    tournamentRecords(players, fixtures).matches,
   );
 });
