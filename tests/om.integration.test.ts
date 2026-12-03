@@ -1779,6 +1779,13 @@ test(
     const done = (await getTournament(t))!;
     assert.deepEqual(done.podium, [p83, p84, p85]);
     assert.equal(done.leagueWinner, p83);
+    // Player Hub (/dashboard) reads the same separate counts.
+    const { hubData } = await import("../src/lib/player-account");
+    const [row83] =
+      await sql`select id,public_no,gaming_name,team_name,display_nickname,nickname_locked,efootball_cipher from player where id=${p83}`;
+    const hub = await hubData(row83 as never);
+    assert.equal(hub.career!.trophies.gold, 1);
+    assert.equal(hub.career!.trophies.leagueWinner, 1);
 
     // Stepping back hides both honours again at once; careers are untouched.
     await cmd({ action: "step_back", tournament: t, from: "completed", reason: REASON });

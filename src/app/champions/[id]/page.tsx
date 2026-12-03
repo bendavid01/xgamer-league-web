@@ -180,7 +180,7 @@ export default async function TournamentChampions({
                           ) : (
                             <Medal aria-hidden="true" />
                           )}
-                          {PLACE_LABEL[n]}
+                          {["1st", "2nd", "3rd"][n - 1]} — {PLACE_LABEL[n]}
                         </span>
                         <strong className="champ-place-name">{p.name}</strong>
                         <PlayerCode code={p.code} className="champ-code" />
