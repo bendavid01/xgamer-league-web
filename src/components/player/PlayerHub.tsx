@@ -608,7 +608,7 @@ function EntryRow({ e }: { e: PlayerHubData["entries"][number] }) {
   );
 }
 
-/** The league's WhatsApp group: the organizer contact the site already publishes. */
+/** The league's WhatsApp group (organizer updates), as published on /community. */
 const ORGANIZER_CHANNEL = communityLinks.find((c) => c.name === "WhatsApp");
 
 function Crest() {
@@ -746,7 +746,7 @@ function Profile({
                 rel="noopener noreferrer"
                 className={s.link}
               >
-                Message the organizers on WhatsApp ↗
+                Ask in the XGamer WhatsApp group ↗
               </a>
             ) : (
               "Contact an organizer."
@@ -1058,19 +1058,26 @@ function HistoryView({
     <div className={s.section}>
       <section className={`${s.panel} ${s.filterBar}`} aria-label="Filters">
         <div className={s.filterRow}>
-          <div className={s.pills} role="group" aria-label="Season">
-            {[{ id: "all", label: "All Seasons" }, ...v.seasonOptions].map((o) => (
-              <button
-                key={o.id}
-                type="button"
-                className={s.filterPill}
-                aria-pressed={v.season === o.id}
-                onClick={() => set({ season: o.id })}
-              >
-                {o.label}
-              </button>
-            ))}
-          </div>
+          {/* One season: "All Seasons" and that season are the same filter. */}
+          {v.seasonOptions.length > 1 ? (
+            <div className={s.pills} role="group" aria-label="Season">
+              {[{ id: "all", label: "All Seasons" }, ...v.seasonOptions].map((o) => (
+                <button
+                  key={o.id}
+                  type="button"
+                  className={s.filterPill}
+                  aria-pressed={v.season === o.id}
+                  onClick={() => set({ season: o.id })}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <span className={s.zoneHead}>
+              <h2>{v.seasonOptions[0]?.label ?? "Match log"}</h2>
+            </span>
+          )}
           <label className={s.search}>
             <Search size={15} aria-hidden="true" />
             <span className="sr-only">Search opponents</span>
