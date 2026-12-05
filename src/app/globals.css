@@ -2926,7 +2926,9 @@ a.hub-name:hover {
 .hub-hero .hero-title.page-heading { font-size: clamp(2.1rem, 4.4vw, 3.5rem); line-height: 1.04; }
 .hub-hero:has(.page-heading) { padding-bottom: clamp(32px, 5vw, 56px); }
 .t-group-title { font-size: 12px; letter-spacing: 0.16em; text-transform: uppercase; color: #94a3b8; margin-bottom: 14px; }
-.whats-on .xg-tiles { margin-top: 18px; }
+/* One gap under the "01 / WHAT'S ON" row for both states (tiles or the
+   empty-state notice), instead of a margin on the tile list only. */
+.whats-on > .section-index { margin-bottom: 18px; }
 
 /* XG-006 — XGamer LIVE: shared platform cards (/live, tournament Live tab) */
 .live-hub-head {
@@ -3326,39 +3328,80 @@ a:hover .champ-chev, a:focus-visible .champ-chev { transform: translateX(3px); c
 .guest-warning strong { color: #fcd34d; }
 
 /* Navbar account link: "Login" (quiet outline) or "Dashboard" (cyan accent). */
+/* Login / Dashboard: a highlighted secondary CTA (cyan-tinted glass), distinct
+   from the solid cyan "Register now". */
 .nav-account {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   min-height: 44px;
   padding: 0 18px;
-  border: 1px solid rgba(190, 204, 220, 0.28);
+  border: 1px solid rgba(103, 232, 249, 0.7);
   border-radius: 40px;
-  color: #e6eef7;
+  background: linear-gradient(180deg, rgba(34, 211, 238, 0.18), rgba(34, 211, 238, 0.07));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 0 18px -8px rgba(34, 211, 238, 0.55);
+  color: #ecfeff;
   font-size: 0.875rem;
-  font-weight: 650;
+  font-weight: 750;
   white-space: nowrap;
   transition:
     border-color 0.16s,
     background-color 0.16s,
+    box-shadow 0.18s,
+    transform 0.18s,
     color 0.16s;
+}
+.nav-account svg {
+  color: #67e8f9;
 }
 .nav-account:hover,
 .nav-account:focus-visible {
-  border-color: rgba(124, 232, 246, 0.7);
-  background: rgba(56, 189, 248, 0.06);
+  border-color: #a5f3fc;
+  background: linear-gradient(180deg, rgba(34, 211, 238, 0.26), rgba(34, 211, 238, 0.12));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 10px 26px -12px rgba(34, 211, 238, 0.85);
+  transform: translateY(-1px);
+  color: #fff;
 }
+/* Signed in: the same pill, labelled Dashboard. */
 .nav-account[data-signed-in="true"] {
-  border-color: rgba(56, 189, 248, 0.55);
-  color: var(--broadcast-cyan, #38bdf8);
-  background: rgba(56, 189, 248, 0.08);
+  color: #ecfeff;
+}
+/* Phones and tablets: a compact pill in the top bar, next to the menu button. */
+.nav-account-bar {
+  min-height: 40px;
+  padding: 0 13px;
+  gap: 6px;
+  font-size: 0.8125rem;
+}
+.nav-account-bar svg {
+  width: 15px;
+  height: 15px;
+}
+/* A very narrow phone with the LIVE pill showing: icon only (the name stays for screen readers). */
+@media (max-width: 400px) {
+  .broadcast-nav:has(.nav-live) .nav-account-bar {
+    padding: 0 11px;
+  }
+  .broadcast-nav:has(.nav-live) .nav-account-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}
+.nav-register-mobile {
+  margin-top: 8px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .nav-account:hover,
+  .nav-account:focus-visible {
+    transform: none;
+  }
 }
 .broadcast-nav .nav-account[aria-current="page"]::after {
   content: none;
-}
-.nav-account-mobile {
-  justify-content: center;
-  margin-top: 8px;
 }
 
 /* ── /register layout and form (Phase 2 polish) ───────────────────────── */

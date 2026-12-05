@@ -124,16 +124,29 @@ export default function Navbar({
               Register now <ArrowUpRight size={16} />
             </Link>
           </div>
-          <button
-            ref={toggle}
-            aria-label={open ? "Close navigation" : "Open navigation"}
-            aria-expanded={open}
-            aria-controls="mobile-nav"
-            onClick={() => setOpen(!open)}
-            className="lg:hidden p-3 min-h-11 min-w-11"
-          >
-            {open ? <X /> : <Menu />}
-          </button>
+          {/* Phones and tablets: Login / Dashboard always visible beside the menu button. */}
+          <div className="lg:hidden flex items-center gap-1">
+            <Link
+              href={account.href}
+              onClick={() => setOpen(false)}
+              className="nav-account nav-account-bar"
+              data-signed-in={signedIn}
+              aria-current={pathname === account.href ? "page" : undefined}
+            >
+              <account.Icon size={16} aria-hidden="true" />
+              <span className="nav-account-label">{account.name}</span>
+            </Link>
+            <button
+              ref={toggle}
+              aria-label={open ? "Close navigation" : "Open navigation"}
+              aria-expanded={open}
+              aria-controls="mobile-nav"
+              onClick={() => setOpen(!open)}
+              className="p-3 min-h-11 min-w-11"
+            >
+              {open ? <X /> : <Menu />}
+            </button>
+          </div>
         </div>
         <AnimatePresence initial={false}>
           {open && (
@@ -146,29 +159,25 @@ export default function Navbar({
               className="lg:hidden overflow-hidden"
             >
               <div className="page-shell pb-5 flex flex-col gap-1">
-                {[...items, ["Register now", "/register"]].map(
-                  ([name, href]) => (
-                    <Link
-                      key={href}
-                      href={href}
-                      onClick={() => setOpen(false)}
-                      aria-current={
-                        isCurrent(pathname, href) ? "page" : undefined
-                      }
-                      className="p-3 rounded-lg hover:bg-slate-900"
-                    >
-                      {name}
-                    </Link>
-                  ),
-                )}
+                {items.map(([name, href]) => (
+                  <Link
+                    key={href}
+                    href={href}
+                    onClick={() => setOpen(false)}
+                    aria-current={isCurrent(pathname, href) ? "page" : undefined}
+                    className="p-3 rounded-lg hover:bg-slate-900"
+                  >
+                    {name}
+                  </Link>
+                ))}
+                {/* Login / Dashboard already sits in the top bar, so it isn't repeated here. */}
                 <Link
-                  href={account.href}
+                  href="/register"
                   onClick={() => setOpen(false)}
-                  aria-current={pathname === account.href ? "page" : undefined}
-                  className="nav-account nav-account-mobile"
-                  data-signed-in={signedIn}
+                  aria-current={pathname === "/register" ? "page" : undefined}
+                  className="button-primary nav-register-mobile"
                 >
-                  <account.Icon size={16} aria-hidden="true" /> {account.name}
+                  Register now <ArrowUpRight size={16} aria-hidden="true" />
                 </Link>
               </div>
             </motion.div>
