@@ -88,11 +88,14 @@ export default async function PlayerProfile({
     totals: {
       tournaments: totals.tournaments,
       knockouts: totals.knockouts,
-      best: best?.label ?? null,
+      best,
     },
     analytics,
     matches: history,
     next,
   };
-  return <PlayerProfileView view={view} />;
+  // Keyed by player and scope: moving to another profile starts fresh (scope, tab, filter).
+  return (
+    <PlayerProfileView key={`${view.player.code}:${view.initialScope}`} view={view} />
+  );
 }

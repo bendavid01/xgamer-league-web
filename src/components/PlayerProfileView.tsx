@@ -16,6 +16,7 @@ import { PlayerName } from "@/components/PlayerName";
 import {
   FORMAT_SHORT,
   LEAGUE_WINNER,
+  ordinal,
   PLACE_LABEL,
 } from "@/lib/labels";
 // Types only: profile.ts and records.ts reach the database on the server.
@@ -50,7 +51,12 @@ export type ProfileViewModel = {
   initialScope: string;
   /** Newest first. */
   career: (CareerEntry & { finish: Finish })[];
-  totals: { tournaments: number; knockouts: number; best: string | null };
+  /** best: the best final placing (cup podium or league table), dual-crown safe. */
+  totals: {
+    tournaments: number;
+    knockouts: number;
+    best: { rank: number; label: string } | null;
+  };
   analytics: { all: Analytics; byTournament: Record<string, Analytics> };
   /** Scored matches, newest first. */
   matches: CareerMatch[];
@@ -219,14 +225,22 @@ export default function PlayerProfileView({ view }: { view: ProfileViewModel }) 
         <div className="pp-kpi">
           <span className="pp-label">{season ? "Season finish" : "Best finish"}</span>
           <strong className="pp-kpi-value">
-            {season ? season.finish.label.replace(" (not final)", "") : (view.totals.best ?? "—")}
+            {season
+              ? season.finish.label.replace(" (not final)", "")
+              : view.totals.best
+                ? ordinal(view.totals.best.rank)
+                : "—"}
           </strong>
           <span className="pp-hint">
             {season
               ? season.leagueWinner
                 ? `${LEAGUE_WINNER} · ${FORMAT_SHORT[season.format]}`
                 : `${FORMAT_SHORT[season.format]}${season.finish.final ? "" : " · not final"}`
-              : `${plural(view.totals.tournaments, "tournament")} · ${plural(view.totals.knockouts, "knockout")} reached`}
+              : `${
+                  view.totals.best && view.totals.best.label !== ordinal(view.totals.best.rank)
+                    ? `${view.totals.best.label} · `
+                    : ""
+                }${plural(view.totals.tournaments, "tournament")} · ${plural(view.totals.knockouts, "knockout")} reached`}
           </span>
         </div>
       </section>
@@ -445,7 +459,8 @@ export default function PlayerProfileView({ view }: { view: ProfileViewModel }) 
               </div>
             </section>
 
-            {view.honours.length > 0 && (
+            {/* All-time honours: only in the All-Time scope, never inside a season. */}
+            {!season && view.honours.length > 0 && (
               <section aria-labelledby="pp-honours" className="pp-section">
                 <h2 id="pp-honours" className="pp-h2">
                   XGamer leaderboard honours
