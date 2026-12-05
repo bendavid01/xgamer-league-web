@@ -607,6 +607,46 @@ test(
     assert.equal(profile.career[0].podium, 1);
     assert.equal(profile.form.join(""), "WWW");
     assert(!JSON.stringify(profile).includes("+91"));
+    // Dossier analytics agree with the career totals and the all-time records.
+    const dossier = profile.analytics.all;
+    assert.deepEqual(
+      [dossier.played, dossier.won, dossier.drawn, dossier.lost, dossier.gf, dossier.ga, dossier.form.join("")],
+      [
+        profile.totals.matches,
+        profile.totals.won,
+        profile.totals.drawn,
+        profile.totals.lost,
+        profile.totals.gf,
+        profile.totals.ga,
+        profile.form.join(""),
+      ],
+    );
+    assert.equal(dossier.winRate, 100);
+    assert.equal(profile.analytics.byTournament[profile.career[0].id].won, profile.career[0].won);
+    {
+      const { getRecords, leaderboards } = await import("../src/lib/records");
+      const { profileHonours, bestFinish } = await import("../src/lib/profile");
+      const records = (await getRecords())!;
+      const rec = records.players.find((p) => p.id === profile.player.id)!;
+      assert.deepEqual(
+        [dossier.cleanSheets, dossier.longestWinStreak, dossier.longestUnbeatenStreak, dossier.winRate],
+        [rec.cleanSheets, rec.bestWinStreak, rec.bestUnbeaten, rec.winRate],
+      );
+      // Honours are exactly the player's top-3 places on the public boards.
+      const boards = leaderboards(records.players);
+      const expected = boards.flatMap((board) => {
+        const i = board.rows.findIndex((p) => p.id === profile.player.id);
+        return i >= 0 && i < 3 ? [[board.title, i + 1]] : [];
+      });
+      const honours = profileHonours(records, profile.player.id);
+      assert.deepEqual(honours.boards.map((h) => [h.board, h.rank]), expected);
+      assert.ok(expected.length > 0);
+      assert.equal(
+        honours.overall?.rank,
+        records.players.findIndex((p) => p.id === profile.player.id) + 1,
+      );
+      assert.deepEqual(bestFinish(profile.career), { rank: 1, label: "Champion" });
+    }
 
     // Data health: read-only report, no private data.
     const { healthReport } = await import("../src/lib/health");

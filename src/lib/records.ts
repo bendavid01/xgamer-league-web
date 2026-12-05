@@ -101,7 +101,7 @@ export const getRecords = cache(async () => {
       }[]
     >`select t.id,t.name,t.competition,t.season,t.status,t.format,t.knockout,extract(epoch from p.updated_at)::int as photo
       from tournament t left join tournament_photo p on p.tournament_id=t.id
-      where t.published and t.deleted_at is null order by t.created_at`;
+      where t.published and t.deleted_at is null order by t.created_at, t.id`; // ties broken like profile.ts
     const ids = tournaments.map((t) => t.id);
     if (!ids.length) return empty();
     const [fixtures, podium, qualified] = await Promise.all([
@@ -412,6 +412,134 @@ export function compute(
 }
 
 export type Records = NonNullable<Awaited<ReturnType<typeof getRecords>>>;
+
+export type Board = {
+  title: string;
+  note?: string;
+  /** The public top 5, in board order. */
+  rows: PlayerRecord[];
+  value: (p: PlayerRecord) => string | number;
+};
+
+/**
+ * The all-time leaderboards shown on /champions/rankings (and the profile's
+ * leaderboard honours): titles, filters, minimum samples and order in one place.
+ * `players` is getRecords().players, already in XGamer Ranking order.
+ */
+export function leaderboards(players: PlayerRecord[]): Board[] {
+  const active = players.filter((p) => p.played > 0);
+  const qualified = players.filter((p) => p.played >= MIN_MATCHES);
+  const top = (
+    list: PlayerRecord[],
+    key: (p: PlayerRecord) => number,
+    asc = false,
+  ) =>
+    [...list]
+      .sort((a, b) => (asc ? key(a) - key(b) : key(b) - key(a)))
+      .slice(0, 5);
+
+  return [
+    {
+      title: "Most titles",
+      rows: top(
+        players.filter((p) => p.titles),
+        (p) => p.titles,
+      ),
+      value: (p) => p.titles,
+    },
+    {
+      // League + Knockout seasons: #1 of the league stage. Never a cup title.
+      title: "Most League Winner honours",
+      note: "League + Knockout seasons",
+      rows: top(
+        players.filter((p) => p.leagueWins),
+        (p) => p.leagueWins,
+      ),
+      value: (p) => p.leagueWins,
+    },
+    {
+      title: "Most podiums",
+      note: "1st, 2nd or 3rd",
+      rows: top(
+        players.filter((p) => p.podiums),
+        (p) => p.podiums,
+      ),
+      value: (p) => p.podiums,
+    },
+    {
+      title: "Knockouts reached",
+      rows: top(
+        players.filter((p) => p.knockouts),
+        (p) => p.knockouts,
+      ),
+      value: (p) => p.knockouts,
+    },
+    {
+      title: "Most wins",
+      rows: top(
+        active.filter((p) => p.won),
+        (p) => p.won,
+      ),
+      value: (p) => p.won,
+    },
+    {
+      title: "Win rate",
+      note: `${MIN_MATCHES}+ matches`,
+      rows: top(qualified, (p) => p.winRate),
+      value: (p) => `${p.winRate}%`,
+    },
+    {
+      title: "Points per game",
+      note: `${MIN_MATCHES}+ matches`,
+      rows: top(qualified, (p) => p.pointsPerGame),
+      value: (p) => p.pointsPerGame.toFixed(2),
+    },
+    {
+      title: "Goals scored",
+      note: "by the player's team",
+      rows: top(
+        active.filter((p) => p.gf),
+        (p) => p.gf,
+      ),
+      value: (p) => p.gf,
+    },
+    {
+      title: "Goal difference",
+      rows: top(active, (p) => p.gd),
+      value: (p) => (p.gd > 0 ? `+${p.gd}` : p.gd),
+    },
+    {
+      title: "Best defence",
+      note: `goals conceded per game · ${MIN_MATCHES}+ matches`,
+      rows: top(qualified, (p) => p.concededPerGame, true),
+      value: (p) => p.concededPerGame.toFixed(2),
+    },
+    {
+      title: "Clean sheets",
+      rows: top(
+        active.filter((p) => p.cleanSheets),
+        (p) => p.cleanSheets,
+      ),
+      value: (p) => p.cleanSheets,
+    },
+    {
+      title: "Longest winning streak",
+      rows: top(
+        active.filter((p) => p.bestWinStreak),
+        (p) => p.bestWinStreak,
+      ),
+      value: (p) => p.bestWinStreak,
+    },
+    {
+      title: "Longest unbeaten run",
+      rows: top(
+        active.filter((p) => p.bestUnbeaten),
+        (p) => p.bestUnbeaten,
+      ),
+      value: (p) => p.bestUnbeaten,
+    },
+  ];
+}
 
 /**
  * Current champion of each competition (latest finished season), and of each

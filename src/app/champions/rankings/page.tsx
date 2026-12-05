@@ -4,10 +4,9 @@ import { ArrowLeft } from "lucide-react";
 import { PageTitle, Unavailable } from "@/components/LeagueUI";
 import {
   getRecords,
-  MIN_MATCHES,
+  leaderboards,
   RANKING_POINTS,
   type MatchRecord,
-  type PlayerRecord,
 } from "@/lib/records";
 
 export const dynamic = "force-dynamic";
@@ -15,13 +14,6 @@ export const metadata: Metadata = {
   title: "All-Time Ranking — Champions",
   description:
     "XGamer Ranking, 14 all-time leaderboards and match records across every published XGamer tournament.",
-};
-
-type Board = {
-  title: string;
-  note?: string;
-  rows: PlayerRecord[];
-  value: (p: PlayerRecord) => string | number;
 };
 
 /**
@@ -52,118 +44,10 @@ export default async function AllTimeRanking() {
     );
   const { players, biggestWins, highestScoring } = records;
   const active = players.filter((p) => p.played > 0);
-  const qualified = players.filter((p) => p.played >= MIN_MATCHES);
-  const top = (
-    list: PlayerRecord[],
-    key: (p: PlayerRecord) => number,
-    asc = false,
-  ) =>
-    [...list]
-      .sort((a, b) => (asc ? key(a) - key(b) : key(b) - key(a)))
-      .slice(0, 5);
-
-  const boards: Board[] = [
-    {
-      title: "Most titles",
-      rows: top(
-        players.filter((p) => p.titles),
-        (p) => p.titles,
-      ),
-      value: (p) => p.titles,
-    },
-    {
-      // League + Knockout seasons: #1 of the league stage. Never a cup title.
-      title: "Most League Winner honours",
-      note: "League + Knockout seasons",
-      rows: top(
-        players.filter((p) => p.leagueWins),
-        (p) => p.leagueWins,
-      ),
-      value: (p) => p.leagueWins,
-    },
-    {
-      title: "Most podiums",
-      note: "1st, 2nd or 3rd",
-      rows: top(
-        players.filter((p) => p.podiums),
-        (p) => p.podiums,
-      ),
-      value: (p) => p.podiums,
-    },
-    {
-      title: "Knockouts reached",
-      rows: top(
-        players.filter((p) => p.knockouts),
-        (p) => p.knockouts,
-      ),
-      value: (p) => p.knockouts,
-    },
-    {
-      title: "Most wins",
-      rows: top(
-        active.filter((p) => p.won),
-        (p) => p.won,
-      ),
-      value: (p) => p.won,
-    },
-    {
-      title: "Win rate",
-      note: `${MIN_MATCHES}+ matches`,
-      rows: top(qualified, (p) => p.winRate),
-      value: (p) => `${p.winRate}%`,
-    },
-    {
-      title: "Points per game",
-      note: `${MIN_MATCHES}+ matches`,
-      rows: top(qualified, (p) => p.pointsPerGame),
-      value: (p) => p.pointsPerGame.toFixed(2),
-    },
-    {
-      title: "Goals scored",
-      note: "by the player's team",
-      rows: top(
-        active.filter((p) => p.gf),
-        (p) => p.gf,
-      ),
-      value: (p) => p.gf,
-    },
-    {
-      title: "Goal difference",
-      rows: top(active, (p) => p.gd),
-      value: (p) => (p.gd > 0 ? `+${p.gd}` : p.gd),
-    },
-    {
-      title: "Best defence",
-      note: `goals conceded per game · ${MIN_MATCHES}+ matches`,
-      rows: top(qualified, (p) => p.concededPerGame, true),
-      value: (p) => p.concededPerGame.toFixed(2),
-    },
-    {
-      title: "Clean sheets",
-      rows: top(
-        active.filter((p) => p.cleanSheets),
-        (p) => p.cleanSheets,
-      ),
-      value: (p) => p.cleanSheets,
-    },
-    {
-      title: "Longest winning streak",
-      rows: top(
-        active.filter((p) => p.bestWinStreak),
-        (p) => p.bestWinStreak,
-      ),
-      value: (p) => p.bestWinStreak,
-    },
-    {
-      title: "Longest unbeaten run",
-      rows: top(
-        active.filter((p) => p.bestUnbeaten),
-        (p) => p.bestUnbeaten,
-      ),
-      value: (p) => p.bestUnbeaten,
-    },
-  ];
-  const inForm = top(active, (p) => p.formPoints);
+  const boards = leaderboards(players);
+  const inForm = [...active]
+    .sort((a, b) => b.formPoints - a.formPoints)
+    .slice(0, 5);
 
   return (
     <div className="page-shell py-12 records">
