@@ -824,9 +824,607 @@
   }
 }
 
+/* ─────────────── Top bar: account identity (every view) ─────────────── */
+
+.topActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.idChip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  border: 1px solid rgba(34, 211, 238, 0.42);
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(34, 211, 238, 0.12), rgba(34, 211, 238, 0.04));
+  box-shadow: var(--pw-glass);
+}
+.idChipMain {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 4px 6px 4px 4px;
+  border-radius: 999px 0 0 999px;
+  color: #fff;
+}
+.idChipMain:hover .idChipName {
+  color: var(--pw-cyan-2);
+}
+.idChipAvatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 900;
+  color: #fff;
+  background: linear-gradient(135deg, #22d3ee, #7c3aed 70%, #c026d3);
+}
+.idChipName {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 700;
+  transition: color 0.16s;
+}
+.idChipId {
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: #a5f3fc;
+}
+.idChipDot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.18);
+}
+.idChipCopy {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  min-height: 40px;
+  border-left: 1px solid rgba(34, 211, 238, 0.3);
+  border-radius: 0 999px 999px 0;
+  color: #67e8f9;
+  transition: background-color 0.16s, color 0.16s;
+}
+.idChipCopy:hover {
+  background: rgba(34, 211, 238, 0.14);
+  color: #fff;
+}
+.idChip[data-state="copied"] .idChipCopy {
+  color: var(--pw-green);
+}
+.idChip[data-state="failed"] .idChipCopy {
+  color: var(--pw-red);
+}
+.idChipMain:focus-visible,
+.idChipCopy:focus-visible,
+.ghostPill:focus-visible,
+.filterPill:focus-visible,
+.tCardLink:focus-visible,
+.stretched:focus-visible {
+  outline: 2px solid var(--pw-cyan);
+  outline-offset: 2px;
+}
+.idChipNote {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  padding: 3px 9px;
+  border-radius: 8px;
+  background: #0d1a24;
+  border: 1px solid rgba(134, 239, 172, 0.45);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--pw-green);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.idChip[data-state="failed"] .idChipNote {
+  border-color: rgba(253, 164, 175, 0.5);
+  color: var(--pw-red);
+}
+.idChipNote:empty {
+  display: none;
+}
+.heroId {
+  font-size: 13px;
+  font-weight: 700;
+  color: #94a3b8;
+}
+/* Phones get Public Profile in the hero (the top bar has it on desktop). */
+.phoneOnlyLink {
+  display: none;
+}
+
+/* ─────────────── My Profile: player passport ─────────────── */
+
+.passport {
+  display: grid;
+  grid-template-columns: minmax(300px, 360px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.playerCard {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 22px;
+  border: 1px solid rgba(167, 139, 250, 0.4);
+  border-radius: 20px;
+  background:
+    radial-gradient(120% 90% at 0% 0%, rgba(34, 211, 238, 0.12), transparent 60%),
+    radial-gradient(120% 90% at 100% 0%, rgba(167, 139, 250, 0.16), transparent 60%),
+    linear-gradient(180deg, #0e1526, #0a0f1b);
+  box-shadow: var(--pw-glass);
+}
+.playerCard :global(.pp-monogram) {
+  margin-bottom: 6px;
+}
+.cardName {
+  margin: 0;
+  font-size: clamp(24px, 3vw, 30px);
+  font-weight: 900;
+  line-height: 1.1;
+  color: #fff;
+  overflow-wrap: anywhere;
+}
+.cardClub {
+  font-size: 14px;
+  color: var(--pw-dim);
+}
+.cardMeta {
+  display: grid;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--pw-dim);
+}
+.activeBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  padding: 4px 11px;
+  border: 1px solid rgba(52, 211, 153, 0.4);
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.1);
+  font-weight: 700;
+  color: #a7f3d0;
+}
+.cardActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--pw-line);
+  width: 100%;
+}
+.ghostPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--pw-line-2);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 14px;
+  font-weight: 700;
+  color: #e2e8f0;
+  transition: border-color 0.16s, background-color 0.16s;
+}
+.ghostPill:hover {
+  border-color: rgba(34, 211, 238, 0.55);
+  background: rgba(34, 211, 238, 0.06);
+}
+.ghostPill[data-state="copied"] {
+  border-color: rgba(134, 239, 172, 0.6);
+  color: var(--pw-green);
+}
+.ghostPill[data-state="failed"] {
+  color: var(--pw-red);
+}
+/* Unset identity values: quiet, so recorded values stand out. */
+.idField dd.unset {
+  font-weight: 500;
+  font-style: italic;
+  color: var(--pw-faint);
+}
+.fairPlay {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  padding: 14px 18px 16px;
+  border-top: 1px solid var(--pw-line);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--pw-dim);
+}
+.fairPlay > svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--pw-violet-2);
+}
+
+/* ─────────────── Tournaments ─────────────── */
+
+.summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+.summary > div {
+  padding: 12px 16px;
+  border: 1px solid var(--pw-line);
+  border-radius: 14px;
+  background: var(--pw-card);
+}
+.summary dt {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--pw-dim);
+}
+.summary dd {
+  margin: 2px 0 0;
+  font-size: 24px;
+  font-weight: 900;
+  color: #fff;
+}
+.zone {
+  display: grid;
+  gap: 10px;
+}
+.zoneHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+.zoneHead h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  color: #fff;
+}
+.slimNotice {
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px dashed var(--pw-line-2);
+  border-radius: 12px;
+  font-size: 13px;
+  color: var(--pw-dim);
+}
+.offseasonCard {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 18px 20px;
+}
+.offseasonCard > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--pw-violet-2);
+}
+.offseasonCard .offseasonTitle {
+  display: block;
+  margin-bottom: 4px;
+}
+.cardGrid {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tCard {
+  position: relative;
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--pw-line-2);
+  border-radius: 16px;
+  background: var(--pw-card);
+  box-shadow: var(--pw-glass);
+  transition: border-color 0.2s, box-shadow 0.2s, transform 0.2s;
+}
+.tCardLink:hover,
+.tCardStretch:hover {
+  border-color: rgba(34, 211, 238, 0.6);
+  box-shadow: 0 14px 30px -22px rgba(34, 211, 238, 0.8);
+  transform: translateY(-2px);
+}
+.openCard {
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: start;
+  border-color: rgba(34, 211, 238, 0.35);
+}
+.crest {
+  width: 64px;
+  aspect-ratio: 1;
+  border-radius: 14px;
+  background: #0b1020 url("/images/xgamer-crest-thumb.webp") center / contain no-repeat;
+  box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.16);
+}
+.tCardBody {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.tCardTitle {
+  font-size: 16px;
+  font-weight: 800;
+  color: #fff;
+  overflow-wrap: anywhere;
+}
+a.tCardTitle:hover {
+  color: var(--pw-cyan-2);
+}
+.tCardNext {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--pw-cyan-2);
+}
+.tCardLine {
+  font-size: 13px;
+  color: #cbd5e1;
+}
+.chev {
+  width: 20px;
+  height: 20px;
+  color: var(--pw-dim);
+  transition: transform 0.2s, color 0.2s;
+}
+.tCardLink:hover .chev,
+.tCardStretch:hover .chev {
+  transform: translateX(3px);
+  color: #fff;
+}
+/* Completed cards: the title link covers the card; "Your stats" sits above it. */
+.stretched::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 16px;
+}
+.aboveStretch {
+  position: relative;
+  z-index: 1;
+  width: fit-content;
+  font-size: 13px;
+}
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.finishBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border: 1px solid var(--pw-line-2);
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #cbd5e1;
+  background: rgba(255, 255, 255, 0.03);
+}
+.finishBadge[data-place="1"] {
+  border-color: rgba(250, 204, 21, 0.55);
+  color: #fde68a;
+  background: rgba(250, 204, 21, 0.1);
+}
+.finishBadge[data-place="2"] {
+  border-color: rgba(226, 232, 240, 0.45);
+  color: #f1f5f9;
+  background: rgba(226, 232, 240, 0.08);
+}
+.finishBadge[data-place="3"] {
+  border-color: rgba(251, 146, 60, 0.55);
+  color: #fed7aa;
+  background: rgba(251, 146, 60, 0.1);
+}
+.finishBadge[data-place="league"] {
+  border-color: rgba(34, 211, 238, 0.55);
+  color: #a5f3fc;
+  background: rgba(34, 211, 238, 0.1);
+}
+
+/* ─────────────── History: season-grouped match log ─────────────── */
+
+.filterBar {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px 16px;
+}
+.filterRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.filterPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 13px;
+  border: 1px solid var(--pw-line-2);
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #cbd5e1;
+  transition: border-color 0.16s, background-color 0.16s, color 0.16s;
+}
+.filterPill:hover {
+  border-color: rgba(34, 211, 238, 0.55);
+}
+.filterPill[aria-pressed="true"] {
+  border-color: rgba(34, 211, 238, 0.75);
+  background: rgba(34, 211, 238, 0.12);
+  color: #fff;
+}
+.filterCount {
+  font-size: 11px;
+  color: var(--pw-dim);
+}
+.search {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  width: min(100%, 260px);
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--pw-line-2);
+  border-radius: 999px;
+  background: #0a0f18;
+  color: var(--pw-dim);
+}
+.search:focus-within {
+  border-color: rgba(34, 211, 238, 0.7);
+}
+/* Beats the global input box style (input:not(...):not(...)): the pill is the box. */
+.search .searchInput.searchInput {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  background: none;
+  box-shadow: none;
+  font-size: 14px;
+  color: #fff;
+}
+.histSummary {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+.histSummary dt {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--pw-dim);
+}
+.histSummary dd {
+  margin: 2px 0 0;
+  font-size: 18px;
+  font-weight: 900;
+  color: #fff;
+}
+.histSummary dd:global(.is-pos) {
+  color: var(--pw-green);
+}
+.histSummary dd:global(.is-neg) {
+  color: var(--pw-red);
+}
+.panel .logRows {
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.logMeta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--pw-dim);
+}
+.venue {
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  background: rgba(148, 163, 184, 0.12);
+  color: #cbd5e1;
+}
+.venue[data-home="true"] {
+  background: rgba(34, 211, 238, 0.12);
+  color: #a5f3fc;
+}
+.noMatch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 16px 18px;
+}
+.noMatch p {
+  margin: 0;
+  color: var(--pw-dim);
+}
+@media (min-width: 1100px) {
+  .cardGridTwo {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tCard,
+  .chev,
+  .idChipName,
+  .idChipCopy,
+  .ghostPill,
+  .filterPill {
+    transition: none;
+  }
+  .tCardLink:hover,
+  .tCardStretch:hover,
+  .tCardLink:hover .chev,
+  .tCardStretch:hover .chev {
+    transform: none;
+  }
+}
+
 /* ─────────────── Small screens ─────────────── */
 
 @media (max-width: 899px) {
+  .desktopOnly {
+    display: none;
+  }
+  .phoneOnlyLink {
+    display: inline-flex;
+  }
+  .passport {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .ghost.phoneOnly {
     display: inline-flex;
     min-width: 44px;
@@ -876,8 +1474,38 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+@media (max-width: 640px) {
+  /* Phones: one row — avatar, XG ID and copy, then Public site and Sign out. */
+  .topTitle,
+  .idChipName {
+    display: none;
+  }
+  .top {
+    justify-content: flex-end;
+  }
+  .histSummary {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .tCard {
+    grid-template-columns: 52px minmax(0, 1fr) auto;
+    gap: 12px;
+    padding: 12px 14px;
+  }
+  .openCard {
+    grid-template-columns: 52px minmax(0, 1fr);
+  }
+  .crest {
+    width: 52px;
+  }
+  .search {
+    width: 100%;
+  }
+}
 @media (max-width: 480px) {
   .card {
+    padding: 18px;
+  }
+  .playerCard {
     padding: 18px;
   }
 }

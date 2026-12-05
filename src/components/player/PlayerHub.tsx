@@ -5,6 +5,8 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   ArrowUpRight,
   CalendarDays,
+  ChevronRight,
+  Link2,
   Check,
   Copy,
   Crown,
@@ -15,16 +17,27 @@ import {
   Medal,
   Megaphone,
   Moon,
+  Search,
+  ShieldCheck,
   Trophy,
   UserRound,
   type LucideIcon,
 } from "lucide-react";
 import { PlayerName } from "@/components/PlayerName";
-import { LEAGUE_WINNER } from "@/lib/labels";
-import { hubOverview, hubStanding } from "@/lib/hub-overview";
+import { FORMAT_SHORT, LEAGUE_WINNER, PLACE_LABEL } from "@/lib/labels";
+import { communityLinks } from "@/lib/community";
+import {
+  hubHistory,
+  hubOverview,
+  hubStanding,
+  hubTournaments,
+  seasonLine,
+  type HistoryFilters,
+  type HubSeason,
+} from "@/lib/hub-overview";
 // Types only: these modules reach the database on the server.
 import type { PlayerHubData } from "@/lib/player-account";
-import type { Analytics } from "@/lib/profile";
+import type { Analytics } from "@/lib/player-analytics";
 import s from "./player.module.css";
 
 export type HubView =
@@ -35,6 +48,10 @@ export type HubDossier = {
   analytics: Analytics;
   best: { rank: number; label: string } | null;
   overall: { rank: number; of: number; points: number } | null;
+  /** Already formatted ("March 2026"). */
+  since: string | null;
+  /** Tournaments the player took part in, newest first, with their finish. */
+  seasons: HubSeason[];
 };
 
 const VIEWS: [HubView, string, LucideIcon][] = [
@@ -51,11 +68,6 @@ const ENTRY_LABEL: Record<string, [string, string]> = {
   waitlisted: ["Waitlisted", "amber"],
   rejected: ["Not accepted", "red"],
   withdrawn: ["Withdrawn", "red"],
-};
-const OUTCOME: Record<string, [string, string]> = {
-  W: ["Win", "green"],
-  D: ["Draw", "violet"],
-  L: ["Loss", "red"],
 };
 const shortDate = (iso: string) =>
   new Date(iso).toLocaleDateString("en-IN", {
@@ -78,7 +90,14 @@ export default function PlayerHub({
   initialView: HubView;
 }) {
   const router = useRouter();
-  const [view, setView] = useState<HubView>(initialView);
+  // The address is the source of truth (?view=): coming back to the hub
+  // (browser Back) restores the tab the player left. On the first load it
+  // equals the server's initialView, so hydration always matches.
+  const [view, setView] = useState<HubView>(() => {
+    if (typeof window === "undefined") return initialView;
+    const v = new URL(window.location.href).searchParams.get("view") ?? "overview";
+    return VIEWS.some(([k]) => k === v) ? (v as HubView) : initialView;
+  });
   const [signingOut, setSigningOut] = useState(false);
 
   const go = (v: HubView) => {
@@ -87,7 +106,7 @@ export default function PlayerHub({
     const url = new URL(window.location.href);
     if (v === "overview") url.searchParams.delete("view");
     else url.searchParams.set("view", v);
-    window.history.replaceState(null, "", url);
+    window.history.replaceState(window.history.state, "", url);
   };
   const signOut = async () => {
     setSigningOut(true);
@@ -148,9 +167,19 @@ export default function PlayerHub({
       <div className={s.main}>
         <header className={s.top}>
           <span className={s.topTitle}>{title}</span>
-          <span className="flex items-center gap-2">
-            {/* One XG ID pill per view: the Overview hero carries it there. */}
-            {view !== "overview" && <XgIdPill xgId={data.player.xgId} />}
+          <span className={s.topActions}>
+            {/* The account identity bar: on every view, so the ID lives here. */}
+            <IdentityChip
+              name={data.player.gamingName}
+              xgId={data.player.xgId}
+              onOpen={() => go("profile")}
+            />
+            <Link
+              href={`/players/${data.player.xgId}`}
+              className={`${s.publicLink} ${s.desktopOnly}`}
+            >
+              Public Profile <ArrowUpRight size={15} aria-hidden="true" />
+            </Link>
             <Link
               href="/"
               className={`${s.ghost} ${s.phoneOnly}`}
@@ -176,9 +205,11 @@ export default function PlayerHub({
           {view === "overview" && (
             <Overview data={data} dossier={dossier} open={open} go={go} />
           )}
-          {view === "profile" && <Profile data={data} />}
-          {view === "tournaments" && <Tournaments data={data} open={open} />}
-          {view === "history" && <HistoryView data={data} />}
+          {view === "profile" && <Profile data={data} dossier={dossier} />}
+          {view === "tournaments" && (
+            <Tournaments data={data} dossier={dossier} open={open} />
+          )}
+          {view === "history" && <HistoryView data={data} dossier={dossier} />}
           {view === "announcements" && <Announcements data={data} />}
         </div>
       </div>
@@ -186,16 +217,16 @@ export default function PlayerHub({
   );
 }
 
-/** The XG ID with click-to-copy (brief "Copied" feedback, announced politely). */
-function XgIdPill({ xgId }: { xgId: string }) {
+/** Copy to the clipboard with brief "Copied" / "Copy failed" feedback. */
+function useCopy() {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
     if (timer.current) clearTimeout(timer.current);
   }, []);
-  const copy = async () => {
+  const copy = async (text: string) => {
     try {
-      await navigator.clipboard.writeText(xgId);
+      await navigator.clipboard.writeText(text);
       setState("copied");
     } catch {
       setState("failed");
@@ -203,11 +234,18 @@ function XgIdPill({ xgId }: { xgId: string }) {
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => setState("idle"), 1600);
   };
+  const note = state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : "";
+  return { state, copy, note };
+}
+
+/** The XG ID as a prominent click-to-copy pill (My Profile's player card). */
+function XgIdPill({ xgId }: { xgId: string }) {
+  const { state, copy, note } = useCopy();
   return (
     <button
       type="button"
       className={s.xgPill}
-      onClick={copy}
+      onClick={() => copy(xgId)}
       title="Copy your XG ID"
       data-state={state}
     >
@@ -218,10 +256,60 @@ function XgIdPill({ xgId }: { xgId: string }) {
         <Copy size={14} aria-hidden="true" />
       )}
       <span className={s.xgPillNote} aria-live="polite">
-        {state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : ""}
+        {note}
       </span>
       <span className="sr-only">{state === "idle" ? " (copy)" : ""}</span>
     </button>
+  );
+}
+
+/**
+ * The top bar's account identity: avatar, name, XG ID and an active dot
+ * (opens My Profile), plus a separate copy button for the XG ID.
+ */
+function IdentityChip({
+  name,
+  xgId,
+  onOpen,
+}: {
+  name: string;
+  xgId: string;
+  onOpen: () => void;
+}) {
+  const { state, copy, note } = useCopy();
+  return (
+    <span className={s.idChip} data-state={state}>
+      <button
+        type="button"
+        className={s.idChipMain}
+        onClick={onOpen}
+        title="Open My Profile"
+      >
+        <span className={s.idChipAvatar} aria-hidden="true">
+          {name.slice(0, 2).toUpperCase()}
+        </span>
+        <span className={s.idChipName}>{name}</span>
+        <span className={`${s.idChipId} ${s.mono}`}>{xgId}</span>
+        <span className={s.idChipDot} aria-hidden="true" />
+        <span className="sr-only">, signed in. Open My Profile</span>
+      </button>
+      <button
+        type="button"
+        className={s.idChipCopy}
+        onClick={() => copy(xgId)}
+        aria-label={`Copy XG ID ${xgId}`}
+        title="Copy your XG ID"
+      >
+        {state === "copied" ? (
+          <Check size={15} aria-hidden="true" />
+        ) : (
+          <Copy size={15} aria-hidden="true" />
+        )}
+      </button>
+      <span className={s.idChipNote} aria-live="polite">
+        {note}
+      </span>
+    </span>
   );
 }
 
@@ -263,7 +351,8 @@ function Overview({
               {p.displayNickname && (
                 <span className="pp-handle">@{p.displayNickname}</span>
               )}
-              <XgIdPill xgId={p.xgId} />
+              <span className={`${s.mono} ${s.heroId}`}>{p.xgId}</span>
+              {p.club && <span className="pp-team">{p.club}</span>}
             </p>
           </div>
         </div>
@@ -285,7 +374,11 @@ function Overview({
               <span className="pp-muted">No matches yet</span>
             )}
           </div>
-          <Link href={`/players/${p.xgId}`} className={s.publicLink}>
+          {/* Desktop has Public Profile in the top bar; phones get it here. */}
+          <Link
+            href={`/players/${p.xgId}`}
+            className={`${s.publicLink} ${s.phoneOnlyLink}`}
+          >
             View Public Profile <ArrowUpRight size={15} aria-hidden="true" />
           </Link>
         </div>
@@ -515,119 +608,334 @@ function EntryRow({ e }: { e: PlayerHubData["entries"][number] }) {
   );
 }
 
-function Outcome({ o }: { o: "W" | "D" | "L" | null }) {
-  if (!o) return <span className={s.pill}>Not played</span>;
-  const [label, tone] = OUTCOME[o];
+/** The league's WhatsApp group: the organizer contact the site already publishes. */
+const ORGANIZER_CHANNEL = communityLinks.find((c) => c.name === "WhatsApp");
+
+function Crest() {
+  return <span className={s.crest} aria-hidden="true" />;
+}
+
+/** Official finish (Champion / Runner-up / 3rd Place, or the final place) and, separately, League Winner. */
+function FinishBadges({ c }: { c: HubSeason }) {
   return (
-    <span className={s.pill} data-tone={tone}>
-      {label}
+    <span className={s.badges}>
+      {c.finished && c.podium ? (
+        <span className={s.finishBadge} data-place={c.podium}>
+          {c.podium === 1 ? (
+            <Trophy size={13} aria-hidden="true" />
+          ) : (
+            <Medal size={13} aria-hidden="true" />
+          )}
+          {PLACE_LABEL[c.podium]}
+        </span>
+      ) : (
+        <span className={s.finishBadge}>{c.finish.label}</span>
+      )}
+      {c.leagueWinner && (
+        <span className={s.finishBadge} data-place="league">
+          <Crown size={13} aria-hidden="true" />
+          {LEAGUE_WINNER}
+        </span>
+      )}
     </span>
   );
 }
 
-function Profile({ data }: { data: PlayerHubData }) {
+function Profile({
+  data,
+  dossier,
+}: {
+  data: PlayerHubData;
+  dossier: HubDossier | null;
+}) {
   const p = data.player;
-  const fields: [string, string, boolean][] = [
-    ["Display nickname", p.displayNickname ?? "Not set yet", p.nicknameLocked],
-    ["XG ID", p.xgId, true],
-    ["Gaming name", p.gamingName, true],
-    ["eFootball ID", p.efootballId ?? "Not added yet", true],
-    ["Club", p.club ?? "Not recorded", true],
-    ["Account status", "Active · sign-in enabled", true],
+  const profileCopy = useCopy();
+  // Every identity field is read-only here: the display nickname is set only
+  // when claiming or resetting with an organizer code, then locked.
+  const fields: [string, string | null, string, boolean?][] = [
+    ["XG ID", p.xgId, "", true],
+    ["Gaming name", p.gamingName, ""],
+    ["Display nickname", p.displayNickname, "Not set"],
+    ["Club", p.club, "Not set"],
+    ["eFootball ID", p.efootballId, "Not linked", true],
+    ["Account status", "Active · Sign-in enabled", ""],
   ];
   return (
-    <div className={s.section}>
+    <div className={s.passport}>
+      <section className={s.playerCard} aria-labelledby="card-h">
+        <span className="pp-monogram" aria-hidden="true">
+          {p.gamingName.slice(0, 2).toUpperCase()}
+        </span>
+        <p className="pp-eyebrow">Official XGamer player card</p>
+        <h1 id="card-h" className={s.cardName}>
+          {p.gamingName}
+        </h1>
+        {p.displayNickname && (
+          <span className="pp-handle">@{p.displayNickname}</span>
+        )}
+        <span className={s.cardClub}>{p.club ?? "No club recorded"}</span>
+        <XgIdPill xgId={p.xgId} />
+        <span className={s.cardMeta}>
+          {dossier?.since && <span>Member since {dossier.since}</span>}
+          <span className={s.activeBadge}>
+            <span className={s.idChipDot} aria-hidden="true" /> Active ·
+            Sign-in enabled
+          </span>
+        </span>
+        <span className={s.cardActions}>
+          <Link href={`/players/${p.xgId}`} className={s.publicLink}>
+            View Public Profile <ArrowUpRight size={15} aria-hidden="true" />
+          </Link>
+          <button
+            type="button"
+            className={s.ghostPill}
+            onClick={() =>
+              profileCopy.copy(`${window.location.origin}/players/${p.xgId}`)
+            }
+            data-state={profileCopy.state}
+          >
+            {profileCopy.state === "copied" ? (
+              <Check size={15} aria-hidden="true" />
+            ) : (
+              <Link2 size={15} aria-hidden="true" />
+            )}
+            {profileCopy.note || "Copy Profile Link"}
+          </button>
+          <span className="sr-only" aria-live="polite">
+            {profileCopy.note}
+          </span>
+        </span>
+      </section>
+
       <section className={s.panel} aria-labelledby="identity-h">
         <div className={s.panelHead}>
-          <h2 id="identity-h">Identity</h2>
+          <h2 id="identity-h">Verified identity</h2>
           <span className={s.pill} data-tone="violet">
-            <Lock size={12} aria-hidden="true" /> Read only
+            <Lock size={12} aria-hidden="true" /> Locked for fair play
           </span>
         </div>
         <dl className={`${s.fields} ${s.panelBody}`}>
-          {fields.map(([label, value, locked]) => (
+          {fields.map(([label, value, unset, mono]) => (
             <div key={label} className={s.idField}>
               <dt>
                 {label}
-                {locked && <Lock size={11} aria-label="Locked" />}
+                <Lock size={11} aria-label="Locked" />
               </dt>
               <dd
-                className={
-                  label === "XG ID" || label === "eFootball ID"
-                    ? s.mono
-                    : undefined
-                }
+                className={[
+                  value ? undefined : s.unset,
+                  value && mono ? s.mono : undefined,
+                ]
+                  .filter(Boolean)
+                  .join(" ") || undefined}
               >
-                {value}
+                {value ?? unset}
               </dd>
             </div>
           ))}
         </dl>
+        <p className={s.fairPlay}>
+          <ShieldCheck size={16} aria-hidden="true" />
+          <span>
+            Identity fields are verified by XGamer organizers and stay locked
+            for fair play. Need a correction?{" "}
+            {ORGANIZER_CHANNEL ? (
+              <a
+                href={ORGANIZER_CHANNEL.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={s.link}
+              >
+                Message the organizers on WhatsApp ↗
+              </a>
+            ) : (
+              "Contact an organizer."
+            )}
+          </span>
+        </p>
       </section>
-      <p className={s.note}>
-        Identity fields are locked for fair play. Contact an organizer on
-        WhatsApp for updates (in-app Change Requests coming next).
-      </p>
     </div>
   );
 }
 
 function Tournaments({
   data,
+  dossier,
   open,
 }: {
   data: PlayerHubData;
+  dossier: HubDossier | null;
   open: OpenToJoin[];
 }) {
-  const active = data.entries.filter((e) => e.tournamentStatus !== "completed");
-  const done = data.entries.filter((e) => e.tournamentStatus === "completed");
+  const t = hubTournaments(
+    data.entries,
+    open.length,
+    dossier?.seasons ?? [],
+    data.upcomingMatches,
+  );
   return (
     <div className={s.section}>
-      <section className={s.panel} aria-labelledby="open-h">
-        <div className={s.panelHead}>
-          <h2 id="open-h">Open for entries</h2>
-          <span className={s.hint}>
-            Entries wait for an organizer&apos;s approval.
+      <dl className={s.summary} aria-label="Tournament summary">
+        {(
+          [
+            ["Open", t.counts.open],
+            ["Active", t.counts.active],
+            ["Completed", t.counts.completed],
+          ] as const
+        ).map(([label, n]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{n}</dd>
+          </div>
+        ))}
+      </dl>
+
+      {t.offseason ? (
+        <section className={`${s.panel} ${s.offseasonCard}`} aria-label="Off-season">
+          <Moon size={20} aria-hidden="true" />
+          <span className="min-w-0">
+            <span className={s.offseasonTitle}>Off-season</span>
+            <span className={s.rowSub}>
+              No tournaments are open for entry right now. New seasons appear
+              here as soon as registration opens.
+            </span>
+            <span className={s.quickLinks}>
+              <Link href="/champions" className={s.link}>
+                Hall of Fame →
+              </Link>
+              <Link href="/tournaments" className={s.link}>
+                All tournaments →
+              </Link>
+            </span>
           </span>
-        </div>
-        {open.length ? (
+        </section>
+      ) : (
+        <>
+          <section aria-labelledby="open-h" className={s.zone}>
+            <div className={s.zoneHead}>
+              <h2 id="open-h">Open for entries</h2>
+              {open.length > 0 && (
+                <span className={s.hint}>
+                  Entries wait for an organizer&apos;s approval.
+                </span>
+              )}
+            </div>
+            {open.length ? (
+              <ul className={s.cardGrid}>
+                {open.map((o) => (
+                  <JoinRow key={o.id} t={o} />
+                ))}
+              </ul>
+            ) : (
+              <p className={s.slimNotice}>{t.noneOpen}</p>
+            )}
+          </section>
+
+          <section aria-labelledby="active-h" className={s.zone}>
+            <div className={s.zoneHead}>
+              <h2 id="active-h">Your active entries</h2>
+            </div>
+            {t.active.length ? (
+              <ul className={s.cardGrid}>
+                {t.active.map(({ entry: e, season, next }) => (
+                  <li key={e.tournamentId}>
+                    <Link
+                      href={`/tournaments?t=${encodeURIComponent(e.tournamentId)}`}
+                      className={`${s.tCard} ${s.tCardLink}`}
+                    >
+                      <Crest />
+                      <span className={s.tCardBody}>
+                        <span className={s.tCardTitle}>{e.tournament}</span>
+                        <span className={s.rowSub}>
+                          {TOURNAMENT_STATUS[e.tournamentStatus] ??
+                            e.tournamentStatus}
+                          {/* "League in progress" already says League. */}
+                          {season && season.format !== "league"
+                            ? ` · ${FORMAT_SHORT[season.format]}`
+                            : ""}
+                          {e.team ? ` · Team: ${e.team}` : ""}
+                        </span>
+                        <span className={s.badges}>
+                          <EntryStatus status={e.status} />
+                          {season && !season.finished && season.position ? (
+                            <span className={s.finishBadge}>
+                              {season.finish.label}
+                            </span>
+                          ) : null}
+                        </span>
+                        {next && (
+                          <span className={s.tCardNext}>
+                            <CalendarDays size={14} aria-hidden="true" />
+                            Next: {next.home ? "vs" : "@"} {next.opponent.name} ·
+                            Round {next.round}
+                          </span>
+                        )}
+                      </span>
+                      <ChevronRight className={s.chev} aria-hidden="true" />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className={s.slimNotice}>You have no active entries.</p>
+            )}
+          </section>
+        </>
+      )}
+
+      {t.closed.length > 0 && (
+        <section className={s.panel} aria-labelledby="closed-h">
+          <div className={s.panelHead}>
+            <h2 id="closed-h">Other entries</h2>
+          </div>
           <ul className={s.rows}>
-            {open.map((t) => (
-              <JoinRow key={t.id} t={t} />
-            ))}
-          </ul>
-        ) : (
-          <p className={s.empty}>
-            No other tournament is open right now. New ones appear here.
-          </p>
-        )}
-      </section>
-      <section className={s.panel} aria-labelledby="mine-h">
-        <div className={s.panelHead}>
-          <h2 id="mine-h">Active entries</h2>
-        </div>
-        {active.length ? (
-          <ul className={s.rows}>
-            {active.map((e) => (
+            {t.closed.map((e) => (
               <EntryRow key={e.tournamentId} e={e} />
             ))}
           </ul>
-        ) : (
-          <p className={s.empty}>You have no active entries.</p>
-        )}
-      </section>
-      <section className={s.panel} aria-labelledby="done-h">
-        <div className={s.panelHead}>
+        </section>
+      )}
+
+      <section aria-labelledby="done-h" className={s.zone}>
+        <div className={s.zoneHead}>
           <h2 id="done-h">Completed</h2>
         </div>
-        {done.length ? (
-          <ul className={s.rows}>
-            {done.map((e) => (
-              <EntryRow key={e.tournamentId} e={e} />
+        {t.completed.length ? (
+          <ul
+            className={`${s.cardGrid} ${t.completed.length > 1 ? s.cardGridTwo : ""}`}
+          >
+            {t.completed.map((c) => (
+              <li key={c.id} className={`${s.tCard} ${s.tCardStretch}`}>
+                <Crest />
+                <span className={s.tCardBody}>
+                  {/* The whole card opens the season's Champions page. */}
+                  <Link
+                    href={`/champions/${encodeURIComponent(c.id)}`}
+                    className={`${s.tCardTitle} ${s.stretched}`}
+                  >
+                    {c.label}
+                  </Link>
+                  <span className={s.rowSub}>
+                    {FORMAT_SHORT[c.format]} · Completed
+                    {c.team ? ` · ${c.team}` : ""}
+                  </span>
+                  <FinishBadges c={c} />
+                  <span className={`${s.tCardLine} ${s.mono}`}>
+                    {seasonLine(c)}
+                  </span>
+                  <Link
+                    href={`/players/${data.player.xgId}?t=${encodeURIComponent(c.id)}`}
+                    className={`${s.link} ${s.aboveStretch}`}
+                  >
+                    Your stats →
+                  </Link>
+                </span>
+                <ChevronRight className={s.chev} aria-hidden="true" />
+              </li>
             ))}
           </ul>
         ) : (
-          <p className={s.empty}>Finished tournaments appear here.</p>
+          <p className={s.slimNotice}>Finished tournaments appear here.</p>
         )}
       </section>
     </div>
@@ -673,112 +981,253 @@ function JoinRow({ t }: { t: OpenToJoin }) {
       });
   };
   return (
-    <li className={s.row}>
-      <span>
-        <span className={s.rowTitle}>{t.label}</span>
-        <span className={s.rowSub}>{t.detail}</span>
-      </span>
-      <form className={s.joinForm} onSubmit={submit}>
-        <label className={s.field}>
-          Tournament team name
-          <input
-            name="teamName"
-            required
-            minLength={2}
-            maxLength={40}
-            className={s.input}
-            placeholder="Your eFootball team"
-            disabled={busy || message?.ok}
-          />
-        </label>
-        <button className={s.primary} disabled={busy || message?.ok}>
-          {busy ? "Sending…" : "Join"}
-        </button>
-      </form>
-      {message && (
-        <p
-          role={message.ok ? "status" : "alert"}
-          className={`${message.ok ? s.success : s.error} w-full`}
+    <li className={`${s.tCard} ${s.openCard}`}>
+      <Crest />
+      <span className={s.tCardBody}>
+        <Link
+          href={`/tournaments?t=${encodeURIComponent(t.id)}`}
+          className={s.tCardTitle}
         >
-          {message.text}
-        </p>
-      )}
+          {t.label}
+        </Link>
+        <span className={s.rowSub}>{t.detail}</span>
+        <form className={s.joinForm} onSubmit={submit}>
+          <label className={s.field}>
+            Tournament team name
+            <input
+              name="teamName"
+              required
+              minLength={2}
+              maxLength={40}
+              className={s.input}
+              placeholder="Your eFootball team"
+              disabled={busy || message?.ok}
+            />
+          </label>
+          <button className={s.primary} disabled={busy || message?.ok}>
+            {busy ? "Sending…" : "Request entry"}
+          </button>
+        </form>
+        {message && (
+          <p
+            role={message.ok ? "status" : "alert"}
+            className={`${message.ok ? s.success : s.error} w-full`}
+          >
+            {message.text}
+          </p>
+        )}
+      </span>
     </li>
   );
 }
 
-function HistoryView({ data }: { data: PlayerHubData }) {
-  const rows = data.pastMatches;
+const RESULT_FILTERS = [
+  ["all", "All"],
+  ["W", "Wins"],
+  ["D", "Draws"],
+  ["L", "Losses"],
+] as const;
+const EMPTY_FILTERS: HistoryFilters = { season: "all", result: "all", query: "" };
+
+function HistoryView({
+  data,
+  dossier,
+}: {
+  data: PlayerHubData;
+  dossier: HubDossier | null;
+}) {
+  const [filters, setFilters] = useState<HistoryFilters>(EMPTY_FILTERS);
+  const v = hubHistory(data.pastMatches, filters, dossier?.seasons ?? []);
+  const set = (patch: Partial<HistoryFilters>) =>
+    setFilters((f) => ({ ...f, ...patch }));
+  const a = v.summary;
+  if (!v.total)
+    return (
+      <section className={`${s.panel} ${s.offseasonCard}`} aria-label="Match history">
+        <CalendarDays size={20} aria-hidden="true" />
+        <span className="min-w-0">
+          <span className={s.offseasonTitle}>No matches played yet</span>
+          <span className={s.rowSub}>
+            Your match log starts with your debut. Every result appears here,
+            grouped by season.
+          </span>
+        </span>
+      </section>
+    );
   return (
-    <section className={s.panel} aria-labelledby="history-h">
-      <div className={s.panelHead}>
-        <h2 id="history-h">Match history</h2>
-        <span className={s.hint}>{rows.length} played</span>
-      </div>
-      {rows.length ? (
-        <div className={s.tableWrap}>
-          <table className={s.table}>
-            <thead>
-              <tr>
-                <th scope="col">Opponent</th>
-                <th scope="col">Event</th>
-                <th scope="col">Score</th>
-                <th scope="col">Result</th>
-                <th scope="col">Round</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((m) => (
-                <tr key={m.id}>
-                  <td>
-                    {m.home ? "vs " : "@ "}
-                    <PlayerName code={m.opponent.code} name={m.opponent.name} />
-                  </td>
-                  <td>{m.tournamentLabel}</td>
-                  <td className={s.mono}>
-                    {m.gf}–{m.ga}
-                  </td>
-                  <td>
-                    <Outcome o={m.outcome} />
-                  </td>
-                  <td>Round {m.round}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+    <div className={s.section}>
+      <section className={`${s.panel} ${s.filterBar}`} aria-label="Filters">
+        <div className={s.filterRow}>
+          <div className={s.pills} role="group" aria-label="Season">
+            {[{ id: "all", label: "All Seasons" }, ...v.seasonOptions].map((o) => (
+              <button
+                key={o.id}
+                type="button"
+                className={s.filterPill}
+                aria-pressed={v.season === o.id}
+                onClick={() => set({ season: o.id })}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+          <label className={s.search}>
+            <Search size={15} aria-hidden="true" />
+            <span className="sr-only">Search opponents</span>
+            <input
+              type="search"
+              value={filters.query}
+              onChange={(e) => set({ query: e.target.value })}
+              placeholder="Search opponent"
+              className={s.searchInput}
+              autoComplete="off"
+            />
+          </label>
         </div>
+        <div className={s.pills} role="group" aria-label="Result">
+          {RESULT_FILTERS.map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              className={s.filterPill}
+              aria-pressed={filters.result === key}
+              onClick={() => set({ result: key })}
+            >
+              {label} <span className={s.filterCount}>{v.counts[key]}</span>
+            </button>
+          ))}
+        </div>
+        <dl className={s.histSummary}>
+          <div>
+            <dt>Matches</dt>
+            <dd>{a.played}</dd>
+          </div>
+          <div>
+            <dt>W-D-L</dt>
+            <dd>
+              {a.won}-{a.drawn}-{a.lost}
+            </dd>
+          </div>
+          <div>
+            <dt>Win %</dt>
+            <dd>{a.played ? `${a.winRate}%` : "—"}</dd>
+          </div>
+          <div>
+            <dt>GF–GA</dt>
+            <dd>
+              {a.gf}–{a.ga}
+            </dd>
+          </div>
+          <div>
+            <dt>GD</dt>
+            <dd className={tone(a.gd)}>{signed(a.gd)}</dd>
+          </div>
+        </dl>
+        {a.played > 0 && (
+          <span className="pp-wdl" aria-hidden="true">
+            <i className="w" style={{ flexGrow: a.won }} />
+            <i className="d" style={{ flexGrow: a.drawn }} />
+            <i className="l" style={{ flexGrow: a.lost }} />
+          </span>
+        )}
+      </section>
+
+      {v.groups.length ? (
+        v.groups.map((g) => (
+          <section key={g.id} className={s.panel} aria-labelledby={`g-${g.id}`}>
+            <div className={s.panelHead}>
+              <span className="min-w-0">
+                <h2 id={`g-${g.id}`}>{g.label}</h2>
+                <span className={s.rowSub}>
+                  {g.record.won}W {g.record.drawn}D {g.record.lost}L ·{" "}
+                  {g.record.gf}–{g.record.ga}
+                </span>
+              </span>
+              <span className={s.badges}>
+                {g.podium ? (
+                  <span className={s.finishBadge} data-place={g.podium}>
+                    {PLACE_LABEL[g.podium]}
+                  </span>
+                ) : g.finish ? (
+                  <span className={s.finishBadge}>
+                    {g.finish.replace(" (not final)", "")}
+                  </span>
+                ) : null}
+                {g.leagueWinner && (
+                  <span className={s.finishBadge} data-place="league">
+                    {LEAGUE_WINNER}
+                  </span>
+                )}
+              </span>
+            </div>
+            <ul className={`pp-rows ${s.logRows}`}>
+              {g.matches.map((m) => (
+                <li key={m.id} className="pp-row">
+                  <span className={`pp-chip pp-chip-${m.outcome}`}>{m.outcome}</span>
+                  <span className="pp-row-main">
+                    <PlayerName
+                      code={m.opponent.code}
+                      name={m.opponent.name}
+                      className="pp-opp"
+                    />
+                    <span className={s.logMeta}>
+                      <span className={s.venue} data-home={m.home}>
+                        {m.home ? "Home" : "Away"}
+                      </span>
+                      Round {m.round}
+                    </span>
+                  </span>
+                  <span className="pp-score">
+                    {m.gf} – {m.ga}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))
       ) : (
-        <p className={s.empty}>No results yet.</p>
+        <section className={`${s.panel} ${s.noMatch}`} aria-live="polite">
+          <p>No matches match your filters.</p>
+          <button
+            type="button"
+            className={s.ghostPill}
+            onClick={() => setFilters(EMPTY_FILTERS)}
+          >
+            Reset filters
+          </button>
+        </section>
       )}
-    </section>
+    </div>
   );
 }
 
 function Announcements({ data }: { data: PlayerHubData }) {
   return (
-    <section className={s.panel} aria-labelledby="news-h">
-      <div className={s.panelHead}>
-        <h2 id="news-h">Announcements</h2>
-        <span className={s.hint}>From your tournaments</span>
-      </div>
-      {data.announcements.length ? (
-        data.announcements.map((a) => {
-          const where = data.entries.find(
-            (e) => e.tournamentId === a.tournamentId,
-          );
-          return (
-            <article key={a.id} className={s.announcement}>
-              <span className={s.hint}>
-                {where?.tournament ?? "Tournament"} · {shortDate(a.createdAt)}
-              </span>
-              <h3>{a.title}</h3>
-              <p>{a.message}</p>
-            </article>
-          );
-        })
-      ) : (
-        <p className={s.empty}>No announcements yet.</p>
-      )}
-    </section>
+    <div className={s.section}>
+      <section className={s.panel} aria-labelledby="news-h">
+        <div className={s.panelHead}>
+          <h2 id="news-h">Announcements</h2>
+          <span className={s.hint}>From your tournaments</span>
+        </div>
+        {data.announcements.length ? (
+          data.announcements.map((a) => {
+            const where = data.entries.find(
+              (e) => e.tournamentId === a.tournamentId,
+            );
+            return (
+              <article key={a.id} className={s.announcement}>
+                <span className={s.hint}>
+                  {where?.tournament ?? "Tournament"} · {shortDate(a.createdAt)}
+                </span>
+                <h3>{a.title}</h3>
+                <p>{a.message}</p>
+              </article>
+            );
+          })
+        ) : (
+          <p className={s.empty}>No announcements yet.</p>
+        )}
+      </section>
+    </div>
   );
 }

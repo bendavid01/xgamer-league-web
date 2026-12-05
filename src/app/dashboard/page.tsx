@@ -10,7 +10,12 @@ import { tournamentLabel } from "@/lib/labels";
 import { hubData, playerFromCookie } from "@/lib/player-account";
 import { SESSION_COOKIE } from "@/lib/player-auth";
 import { openTournaments } from "@/lib/registration";
-import { bestFinish, getProfile, profileHonours } from "@/lib/profile";
+import {
+  bestFinish,
+  getProfile,
+  profileHonours,
+  seasonFinish,
+} from "@/lib/profile";
 import { getRecords } from "@/lib/records";
 
 export const dynamic = "force-dynamic";
@@ -60,6 +65,16 @@ export default async function Dashboard({
         analytics: profile.analytics.all,
         best: bestFinish(profile.career),
         overall: profileHonours(records, player.id).overall,
+        // Formatted here so server and browser agree (no timezone drift).
+        since: profile.player.since
+          ? new Date(`${profile.player.since}T00:00:00Z`).toLocaleDateString(
+              "en-IN",
+              { month: "long", year: "numeric", timeZone: "UTC" },
+            )
+          : null,
+        // Each tournament the player took part in (newest first), with its
+        // dual-crown-safe finish. Display fields only.
+        seasons: profile.career.map((c) => ({ ...c, finish: seasonFinish(c) })),
       }
     : null;
   const requested = (await searchParams).view as HubView | undefined;
