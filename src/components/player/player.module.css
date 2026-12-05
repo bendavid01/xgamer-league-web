@@ -379,13 +379,29 @@
 }
 /* ─────────────── /dashboard ─────────────── */
 
+/*
+ * Hub shell in the public broadcast theme (/, /champions, /players/[id]):
+ * deep obsidian glass, cyan-to-violet accents, the real XGamer crest.
+ * Tokens are set on .hub only, so /login (also .pw) is unchanged. Static.
+ */
 .hub {
+  --pw-canvas: #05070d;
+  --pw-surface: rgba(9, 13, 21, 0.86);
+  --pw-card: #0c1220;
+  --pw-card-2: #0a1019;
+  --pw-line: rgba(148, 163, 184, 0.13);
+  --pw-line-2: rgba(148, 163, 184, 0.22);
+  --hub-edge: linear-gradient(90deg, #22d3ee, #7c3aed 60%, rgba(124, 58, 237, 0));
+  --hub-panel: linear-gradient(180deg, #0d1424, #0a0f1b);
+  --hub-glass: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
+  grid-template-columns: 248px minmax(0, 1fr);
   min-height: 100vh;
   min-height: 100dvh;
   background: var(--pw-canvas);
 }
+
+/* Navigation rail */
 .side {
   position: sticky;
   top: 0;
@@ -394,45 +410,61 @@
   flex-direction: column;
   height: 100vh;
   height: 100dvh;
-  padding: 20px 14px;
+  padding: 20px 14px 16px;
   border-right: 1px solid var(--pw-line);
-  background: var(--pw-surface);
+  background:
+    radial-gradient(120% 40% at 0% 0%, rgba(34, 211, 238, 0.07), transparent 60%),
+    linear-gradient(180deg, rgba(11, 16, 26, 0.94), rgba(6, 8, 14, 0.97));
+  box-shadow: var(--hub-glass);
+}
+.side::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  background: var(--hub-edge);
+  opacity: 0.8;
 }
 .brand {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 4px 8px 22px;
+  padding: 2px 8px 24px;
 }
-.brandMark {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  font-family: var(--font-mono), monospace;
-  font-size: 13px;
-  font-weight: 800;
-  color: #04121a;
-  background: linear-gradient(
-    145deg,
-    #e6fbff,
-    var(--pw-cyan-2) 45%,
-    var(--pw-cyan)
-  );
+.brandCrest {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: #0b1020 url("/images/xgamer-crest-thumb.webp") center / contain no-repeat;
+  box-shadow:
+    inset 0 0 0 1px rgba(148, 163, 184, 0.18),
+    0 6px 18px -8px rgba(34, 211, 238, 0.55);
 }
-.brand strong {
+.brandWord {
   display: block;
-  font-size: 15px;
+  font-family: var(--font-display), Impact, sans-serif;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 0.025em;
+  line-height: 1;
   color: #fff;
 }
-.brand span {
-  font-size: 12px;
-  color: var(--pw-dim);
+.brandDot {
+  color: #67e8f9;
+}
+.brandEyebrow {
+  display: block;
+  margin-top: 5px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: #94a3b8;
 }
 .nav {
   display: grid;
-  gap: 2px;
+  gap: 4px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -445,40 +477,68 @@
   width: 100%;
   min-height: 44px;
   padding: 0 12px;
-  border-radius: 10px;
+  border: 1px solid transparent;
+  border-radius: 12px;
   font-size: 14px;
-  font-weight: 600;
-  color: var(--pw-dim);
+  font-weight: 650;
+  color: #94a3b8;
   text-align: left;
+  transition: background-color 0.18s, border-color 0.18s, color 0.18s;
+}
+.navItem svg {
+  flex: none;
 }
 .navItem:hover {
   color: #fff;
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(255, 255, 255, 0.045);
 }
 .navItem[aria-current="page"] {
   color: #fff;
-  background: rgba(56, 189, 248, 0.1);
+  border-color: rgba(34, 211, 238, 0.32);
+  background: linear-gradient(90deg, rgba(34, 211, 238, 0.17), rgba(124, 58, 237, 0.13));
+  box-shadow: 0 8px 24px -16px rgba(34, 211, 238, 0.7);
+}
+.navItem[aria-current="page"] svg {
+  color: #67e8f9;
 }
 .navItem[aria-current="page"]::before {
   content: "";
   position: absolute;
-  left: -14px;
-  top: 10px;
-  bottom: 10px;
+  left: -15px;
+  top: 9px;
+  bottom: 9px;
   width: 3px;
   border-radius: 0 3px 3px 0;
-  background: var(--pw-cyan);
+  background: linear-gradient(180deg, #22d3ee, #7c3aed);
+  box-shadow: 0 0 10px rgba(34, 211, 238, 0.7);
 }
+/* Account utilities, grouped in a quiet card at the foot of the rail. */
 .sideFoot {
   display: grid;
   gap: 2px;
   margin-top: auto;
-  padding-top: 14px;
-  border-top: 1px solid var(--pw-line);
+  padding: 6px;
+  border: 1px solid var(--pw-line);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.025);
+  box-shadow: var(--hub-glass);
 }
+.sideFoot .navItem {
+  min-height: 40px;
+  font-size: 13.5px;
+}
+
+/* Workspace canvas: a faint cyan/violet wash at the top, nothing that moves. */
 .main {
   min-width: 0;
+  background:
+    radial-gradient(900px 340px at 18% -80px, rgba(34, 211, 238, 0.075), transparent 70%),
+    radial-gradient(800px 360px at 92% -120px, rgba(124, 58, 237, 0.1), transparent 70%),
+    var(--pw-canvas);
+  background-repeat: no-repeat;
 }
+
+/* Floating-glass top bar with a cyan/violet bottom hairline */
 .top {
   position: sticky;
   top: 0;
@@ -487,16 +547,48 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 60px;
+  min-height: 64px;
   padding: 10px 28px;
-  border-bottom: 1px solid var(--pw-line);
-  background: rgba(8, 10, 16, 0.88);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
+  background: rgba(7, 10, 17, 0.72);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  backdrop-filter: blur(16px) saturate(1.2);
+  box-shadow: var(--hub-glass);
+}
+.top::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 1px;
+  background: linear-gradient(90deg, rgba(34, 211, 238, 0.45), rgba(124, 58, 237, 0.35) 55%, rgba(148, 163, 184, 0.12));
+}
+.topBrand {
+  display: none;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.topBrand .brandCrest {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+}
+.topBrandWord {
+  font-family: var(--font-display), Impact, sans-serif;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.025em;
+  line-height: 1;
+  color: #fff;
 }
 .topTitle {
-  font-size: 15px;
-  font-weight: 700;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-display), Impact, sans-serif;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 0.015em;
   color: #fff;
 }
 .mobileNav {
@@ -518,9 +610,9 @@
 }
 .panel {
   border: 1px solid var(--pw-line);
-  border-radius: 14px;
-  background: var(--pw-card);
-  box-shadow: var(--pw-glass);
+  border-radius: 18px;
+  background: var(--hub-panel, var(--pw-card));
+  box-shadow: var(--hub-glass, var(--pw-glass));
 }
 .panelHead {
   display: flex;
@@ -533,8 +625,9 @@
 }
 .panelHead h2 {
   margin: 0;
-  font-size: 16px;
-  font-weight: 700;
+  font-size: 17px;
+  font-weight: 850;
+  letter-spacing: -0.01em;
   color: #fff;
 }
 .panelBody {
@@ -1397,6 +1490,7 @@ a.tCardTitle:hover {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .navItem,
   .tCard,
   .chev,
   .idChipName,
@@ -1442,13 +1536,19 @@ a.tCardTitle:hover {
   .top {
     padding: 8px 16px;
   }
+  .topBrand {
+    display: inline-flex;
+  }
+  /* Tabs as a glass strip under the top bar, same active glow as the rail. */
   .mobileNav {
     display: flex;
     gap: 6px;
     padding: 8px 16px;
     overflow-x: auto;
     border-bottom: 1px solid var(--pw-line);
-    background: var(--pw-surface);
+    background: rgba(7, 10, 17, 0.78);
+    -webkit-backdrop-filter: blur(16px);
+    backdrop-filter: blur(16px);
     scrollbar-width: none;
   }
   .mobileNav::-webkit-scrollbar {
@@ -1465,7 +1565,7 @@ a.tCardTitle:hover {
     display: none;
   }
   .mobileNav .navItem[aria-current="page"] {
-    border-color: rgba(56, 189, 248, 0.5);
+    border-color: rgba(34, 211, 238, 0.45);
   }
   .content {
     padding: 20px 16px 48px;
@@ -1479,9 +1579,6 @@ a.tCardTitle:hover {
   .topTitle,
   .idChipName {
     display: none;
-  }
-  .top {
-    justify-content: flex-end;
   }
   .histSummary {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1502,6 +1599,10 @@ a.tCardTitle:hover {
   }
 }
 @media (max-width: 480px) {
+  /* Narrow phones: the crest alone, so the identity chip and actions fit one row. */
+  .topBrandWord {
+    display: none;
+  }
   .card {
     padding: 18px;
   }

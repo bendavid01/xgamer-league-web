@@ -133,12 +133,12 @@ export default function PlayerHub({
     <div className={`${s.pw} ${s.hub}`}>
       <aside className={s.side} aria-label="Player hub">
         <div className={s.brand}>
-          <span className={s.brandMark} aria-hidden="true">
-            XG.
-          </span>
+          <span className={s.brandCrest} aria-hidden="true" />
           <span>
-            <strong>Player Hub</strong>
-            <span>XGamer Pro League</span>
+            <strong className={s.brandWord}>
+              XGAMER<span className={s.brandDot}>.</span>
+            </strong>
+            <span className={s.brandEyebrow}>Player Hub</span>
           </span>
         </div>
         <nav aria-label="Hub sections">
@@ -148,7 +148,7 @@ export default function PlayerHub({
             ))}
           </ul>
         </nav>
-        <div className={s.sideFoot}>
+        <div className={s.sideFoot} role="group" aria-label="Account">
           <Link href="/" className={s.navItem}>
             <ArrowUpRight size={17} aria-hidden="true" /> Public site
           </Link>
@@ -166,6 +166,13 @@ export default function PlayerHub({
 
       <div className={s.main}>
         <header className={s.top}>
+          {/* Phones and tablets: the sidebar is hidden, so the brand sits here. */}
+          <span className={s.topBrand} aria-label="XGamer Player Hub">
+            <span className={s.brandCrest} aria-hidden="true" />
+            <span className={s.topBrandWord} aria-hidden="true">
+              XGAMER<span className={s.brandDot}>.</span>
+            </span>
+          </span>
           <span className={s.topTitle}>{title}</span>
           <span className={s.topActions}>
             {/* The account identity bar: on every view, so the ID lives here. */}
