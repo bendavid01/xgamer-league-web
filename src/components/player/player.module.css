@@ -506,8 +506,10 @@
 .ghost.phoneOnly {
   display: none;
 }
+/* Centred in the pane: on wide screens the 1240px column no longer pins left. */
 .content {
   max-width: 1240px;
+  margin-inline: auto;
   padding: 28px 28px 64px;
 }
 .section {
@@ -537,82 +539,6 @@
 }
 .panelBody {
   padding: 16px 18px;
-}
-.welcome {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 18px;
-  padding: 22px 24px;
-  border: 1px solid rgba(56, 189, 248, 0.22);
-  border-radius: 16px;
-  background:
-    linear-gradient(
-      120deg,
-      rgba(56, 189, 248, 0.1),
-      rgba(105, 69, 232, 0.08) 60%,
-      transparent
-    ),
-    var(--pw-card);
-}
-.welcome h1 {
-  margin: 4px 0 0;
-  font-size: clamp(22px, 3vw, 30px);
-  font-weight: 800;
-  color: #fff;
-}
-.idBadge {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 14px;
-  border-radius: 12px;
-  font-family: var(--font-mono), monospace;
-  font-size: 18px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  color: #04121a;
-  background: linear-gradient(
-    135deg,
-    #f1fcff,
-    #a5f3fc 40%,
-    #67e8f9 70%,
-    #e0f2fe
-  );
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.7),
-    0 8px 24px rgba(56, 189, 248, 0.25);
-}
-.stats {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}
-.stat {
-  padding: 14px 16px;
-  border: 1px solid var(--pw-line);
-  border-radius: 14px;
-  background: var(--pw-card);
-}
-.statLabel {
-  font-size: 12px;
-  font-weight: 650;
-  color: var(--pw-dim);
-}
-.statValue {
-  display: block;
-  margin-top: 6px;
-  font-family: var(--font-mono), monospace;
-  font-size: 26px;
-  font-weight: 700;
-  color: #fff;
-}
-.split {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
 }
 .rows {
   margin: 0;
@@ -726,6 +652,178 @@
   color: #c9cfdd;
 }
 
+/* ─────────────── Overview dossier (shares the public profile's pp-* look) ─────────────── */
+
+.overview {
+  /* The tokens the global pp-* dossier classes read (set here, not on .pp). */
+  --pp-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --pp-line: rgba(148, 163, 184, 0.14);
+  --pp-card: linear-gradient(180deg, #0c1322, #0a0f1b);
+  gap: 16px;
+}
+.hero {
+  margin: 0;
+}
+.heroSide {
+  align-items: center;
+}
+.xgPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 3px 11px;
+  border: 1px solid rgba(34, 211, 238, 0.5);
+  border-radius: 999px;
+  background: rgba(34, 211, 238, 0.09);
+  color: #67e8f9;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.18s, background-color 0.18s, color 0.18s;
+}
+.xgPill:hover {
+  border-color: #a5f3fc;
+  background: rgba(34, 211, 238, 0.16);
+  color: #ecfeff;
+}
+.xgPill:focus-visible {
+  outline: 2px solid var(--pw-cyan);
+  outline-offset: 2px;
+}
+.xgPill[data-state="copied"] {
+  border-color: rgba(134, 239, 172, 0.7);
+  color: var(--pw-green);
+}
+.xgPill[data-state="failed"] {
+  border-color: rgba(253, 164, 175, 0.6);
+  color: var(--pw-red);
+}
+.xgPillNote:empty {
+  display: none;
+}
+.xgPillNote {
+  font-size: 12px;
+  font-weight: 700;
+}
+.publicLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid rgba(167, 139, 250, 0.55);
+  border-radius: 999px;
+  background: rgba(124, 58, 237, 0.14);
+  color: #ede9fe;
+  font-size: 14px;
+  font-weight: 750;
+  white-space: nowrap;
+  transition: border-color 0.18s, background-color 0.18s;
+}
+.publicLink:hover,
+.publicLink:focus-visible {
+  border-color: #c4b5fd;
+  background: rgba(124, 58, 237, 0.24);
+}
+.publicLink:focus-visible {
+  outline: 2px solid var(--pw-cyan);
+  outline-offset: 2px;
+}
+/* KPI row: 2×2, then one row of four once the pane (beside the 240px sidebar) is wide enough. */
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (min-width: 1100px) {
+  .kpis {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+.kpis > * {
+  min-width: 0;
+}
+/* Lower grid: two balanced columns that stretch to the same height. */
+.lower {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+.lowerCol {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+  min-width: 0;
+}
+.recentPanel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.recentPanel .recentRows {
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.nextMatch {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0 6px 6px;
+  padding: 12px;
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  border-radius: 12px;
+  background: rgba(56, 189, 248, 0.06);
+  color: var(--pw-cyan-2);
+}
+.nextMatch > svg {
+  flex: none;
+  margin-top: 2px;
+}
+.offseason {
+  display: grid;
+  gap: 6px;
+}
+.offseasonTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-weight: 750;
+  color: #fff;
+}
+.offseasonTitle svg {
+  color: var(--pw-violet-2);
+}
+.quickLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin-top: 6px;
+  font-size: 14px;
+}
+.announcementShort p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+.emptyLine {
+  margin: 0;
+  padding: 12px 18px;
+  font-size: 13px;
+  color: var(--pw-dim);
+}
+@media (prefers-reduced-motion: reduce) {
+  .xgPill,
+  .publicLink {
+    transition: none;
+  }
+}
+
 /* ─────────────── Small screens ─────────────── */
 
 @media (max-width: 899px) {
@@ -774,10 +872,6 @@
   .content {
     padding: 20px 16px 48px;
   }
-  .stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .split,
   .fields {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -785,11 +879,5 @@
 @media (max-width: 480px) {
   .card {
     padding: 18px;
-  }
-  .welcome {
-    padding: 18px;
-  }
-  .idBadge {
-    font-size: 16px;
   }
 }

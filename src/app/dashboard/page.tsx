@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import PlayerHub, {
+  type HubDossier,
   type HubView,
   type OpenToJoin,
 } from "@/components/player/PlayerHub";
@@ -9,6 +10,8 @@ import { tournamentLabel } from "@/lib/labels";
 import { hubData, playerFromCookie } from "@/lib/player-account";
 import { SESSION_COOKIE } from "@/lib/player-auth";
 import { openTournaments } from "@/lib/registration";
+import { bestFinish, getProfile, profileHonours } from "@/lib/profile";
+import { getRecords } from "@/lib/records";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
@@ -46,10 +49,24 @@ export default async function Dashboard({
           ? "Knockout · played in the eFootball app"
           : `League${t.knockout ? ` · Top ${t.qualifiers} to the knockout` : ""}`,
     }));
+  // The Overview dossier: the same helpers as the public profile. getProfile
+  // is the one hubData already loaded for this request (cached).
+  const [profile, records] = await Promise.all([
+    getProfile(data.player.xgId),
+    getRecords(),
+  ]);
+  const dossier: HubDossier | null = profile
+    ? {
+        analytics: profile.analytics.all,
+        best: bestFinish(profile.career),
+        overall: profileHonours(records, player.id).overall,
+      }
+    : null;
   const requested = (await searchParams).view as HubView | undefined;
   return (
     <PlayerHub
       data={data}
+      dossier={dossier}
       open={joinable}
       initialView={
         requested && VIEWS.includes(requested) ? requested : "overview"
