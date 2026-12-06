@@ -18,7 +18,7 @@ test("015: the knockout_matchups table keeps the public view admin-approved", as
   const files = (await readdir(dir))
     .filter((f) => /^\d{3}_.*\.sql$/.test(f))
     .sort();
-  assert.equal(files.at(-1), "015_knockout_matchups.sql");
+  assert.ok(files.includes("015_knockout_matchups.sql"));
   const sql = await source("015_knockout_matchups.sql");
   assert.doesNotMatch(
     sql.replace(/--.*$/gm, ""),

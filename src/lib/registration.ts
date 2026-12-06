@@ -4,6 +4,7 @@ import { db } from "./db";
 import { boundTransaction } from "./tx-limits";
 import { fingerprint } from "./private-data";
 import { HttpError } from "./api";
+import { hitRateLimit, maybePruneRateLimits, rateKey } from "./rate-limit";
 
 /**
  * Indian mobile numbers only. The form sends 10 digits; pasted "+91…" or "0…" forms are
@@ -64,11 +65,9 @@ export const efootballIdInput = z
 
 /** Both public forms share the same attempt limit. */
 export async function checkRegistrationLimit(ip: string) {
-  const [rate] =
-    await db()`insert into rate_limit(key,hits,expires_at) values(${fingerprint("ip:" + ip)},1,now()+interval '1 hour')
-    on conflict(key) do update set hits=case when rate_limit.expires_at<now() then 1 else rate_limit.hits+1 end,
-    expires_at=case when rate_limit.expires_at<now() then now()+interval '1 hour' else rate_limit.expires_at end returning hits`;
-  if (rate.hits > 10)
+  const hits = await hitRateLimit(db(), rateKey("ip:" + ip), 60 * 60);
+  await maybePruneRateLimits();
+  if (hits > 10)
     throw new HttpError(429, "Too many attempts. Try again in an hour.");
 }
 

@@ -2,7 +2,8 @@
 --
 -- Run the whole file against the target database BEFORE applying the release packet
 -- (007 -> 008 -> 009 -> 011 -> 012), and again before the player-accounts packet
--- (013 -> 014), and before the knockout-matchups packet (015). It returns one row
+-- (013 -> 014), before the knockout-matchups packet (015), and before the
+-- indexes and session-version packet (016). It returns one row
 -- per check with status
 -- 'pass', 'warn' or 'fail'. Any 'fail' means: stop, do not apply, report it.
 --
@@ -31,7 +32,8 @@ with expected(name, lf_hash, crlf_hash) as (values
   ('012_new_player_registration_approval', 'd946cfe3750594eb42bc380a7e874726d3d2006fe0e18129de6b4e1e4d6a4012', '6801254160983b814deb0d947071b2d7f604b38042b25a59e5cf7e3749a6eed0'),
   ('013_player_accounts', '1fc7e8803df3762fd9d2d9dc0f6bd6ec1431e552a1c9eb288207dacafcbf93ef', '5d5b8d0cf0186350134b02eeea480c0c56ff5400c2aa8bc1025effc38b0c67de'),
   ('014_registration_tiers', 'e7c024ef06cfc56509ba79d2b81a2b9ff35995b6b7e8020c786fea72b5a3f74e', '6c17e8b7f4c4d4aad1f30f034655c375644fbee90c4b4d52f27aa08f139e9e22'),
-  ('015_knockout_matchups', 'fb770f9251727fe526647175a2767c35a5da7d9337c7738ae7a467151be00809', 'd4f49e9112c5c755d409c85daa8ac758b1d80a7b8aede7a8e726141d18376023')
+  ('015_knockout_matchups', 'fb770f9251727fe526647175a2767c35a5da7d9337c7738ae7a467151be00809', 'd4f49e9112c5c755d409c85daa8ac758b1d80a7b8aede7a8e726141d18376023'),
+  ('016_indexes_and_session_version', 'd19dd893217f8ce2e4492d7746aab6859c1e9fa3afa86d4dd8a04628e3acf48e', '62d25079687f4d9c84aaf11c6ccd83110960e739ef85da61f02ea1bc131ba81d')
 ),
 -- Objects each pending migration creates. They must not exist before it is applied.
 created(migration, object) as (values
@@ -51,7 +53,15 @@ created(migration, object) as (values
   ('013_player_accounts', 'public.player_display_nickname_ci'),
   ('013_player_accounts', 'public.player_guest_no_seq'),
   ('015_knockout_matchups', 'public.knockout_matchups'),
-  ('015_knockout_matchups', 'public.knockout_matchups_tournament_order')
+  ('015_knockout_matchups', 'public.knockout_matchups_tournament_order'),
+  ('016_indexes_and_session_version', 'public.application_player_recent'),
+  ('016_indexes_and_session_version', 'public.fixture_home_player'),
+  ('016_indexes_and_session_version', 'public.fixture_away_player'),
+  ('016_indexes_and_session_version', 'public.fixture_tournament_order'),
+  ('016_indexes_and_session_version', 'public.tournament_published_recent'),
+  ('016_indexes_and_session_version', 'public.audit_event_entity_recent'),
+  ('016_indexes_and_session_version', 'public.audit_event_request_id'),
+  ('016_indexes_and_session_version', 'public.rate_limit_expires_at')
 ),
 -- Columns this code reads, added by pending migrations with "add column if not exists".
 added(migration, tbl, col) as (values
@@ -65,11 +75,12 @@ added(migration, tbl, col) as (values
   ('013_player_accounts', 'player', 'nickname_locked'),
   ('014_registration_tiers', 'new_player_registration_request', 'registration_tier'),
   ('014_registration_tiers', 'new_player_registration_request', 'pending_password_hash'),
-  ('014_registration_tiers', 'new_player_registration_request', 'pending_nickname')
+  ('014_registration_tiers', 'new_player_registration_request', 'pending_nickname'),
+  ('016_indexes_and_session_version', 'player_credential', 'session_version')
 ),
 -- Every index, constraint (NOT NULL included), column default (identity columns
 -- included), trigger (with its enabled state) and function of these migrations,
--- as PostgreSQL 18 prints it once 001-015 are applied, with the migration that
+-- as PostgreSQL 18 prints it once 001-016 are applied, with the migration that
 -- last sets it. An applied migration's definitions must all be present: a name
 -- alone is not enough, because "create ... if not exists" keeps an index of the
 -- same name with other columns, another predicate or no uniqueness, and a
@@ -429,7 +440,18 @@ defs(migration, kind, tbl, name, def) as (values
   ('015_knockout_matchups', 'default', 'knockout_matchups', 'created_at', 'created_at DEFAULT now()'),
   ('015_knockout_matchups', 'default', 'knockout_matchups', 'id', 'id DEFAULT gen_random_uuid()'),
   ('015_knockout_matchups', 'default', 'knockout_matchups', 'sort_order', 'sort_order DEFAULT 0'),
-  ('015_knockout_matchups', 'default', 'knockout_matchups', 'updated_at', 'updated_at DEFAULT now()')
+  ('015_knockout_matchups', 'default', 'knockout_matchups', 'updated_at', 'updated_at DEFAULT now()'),
+  ('016_indexes_and_session_version', 'index', 'application', 'application_player_recent', 'CREATE INDEX application_player_recent ON public.application USING btree (player_id, created_at DESC)'),
+  ('016_indexes_and_session_version', 'index', 'audit_event', 'audit_event_entity_recent', 'CREATE INDEX audit_event_entity_recent ON public.audit_event USING btree (entity, id DESC)'),
+  ('016_indexes_and_session_version', 'index', 'audit_event', 'audit_event_request_id', 'CREATE INDEX audit_event_request_id ON public.audit_event USING btree (lower((after_value ->> ''request_id''::text)))'),
+  ('016_indexes_and_session_version', 'index', 'fixture', 'fixture_away_player', 'CREATE INDEX fixture_away_player ON public.fixture USING btree (away, tournament_id)'),
+  ('016_indexes_and_session_version', 'index', 'fixture', 'fixture_home_player', 'CREATE INDEX fixture_home_player ON public.fixture USING btree (home, tournament_id)'),
+  ('016_indexes_and_session_version', 'index', 'fixture', 'fixture_tournament_order', 'CREATE INDEX fixture_tournament_order ON public.fixture USING btree (tournament_id, stage, round, slot, id)'),
+  ('016_indexes_and_session_version', 'c', 'player_credential', 'player_credential_session_version_positive', 'CHECK ((session_version >= 1))'),
+  ('016_indexes_and_session_version', 'n', 'player_credential', 'player_credential_session_version_not_null', 'NOT NULL session_version'),
+  ('016_indexes_and_session_version', 'default', 'player_credential', 'session_version', 'session_version DEFAULT 1'),
+  ('016_indexes_and_session_version', 'index', 'rate_limit', 'rate_limit_expires_at', 'CREATE INDEX rate_limit_expires_at ON public.rate_limit USING btree (expires_at)'),
+  ('016_indexes_and_session_version', 'index', 'tournament', 'tournament_published_recent', 'CREATE INDEX tournament_published_recent ON public.tournament USING btree (created_at DESC, id DESC) WHERE (published AND (deleted_at IS NULL))')
 ),
 ledger_xml as (
   select case when to_regclass('public.xgamer_migration') is null then '<table/>'::xml

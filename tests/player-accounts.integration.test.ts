@@ -153,6 +153,16 @@ const login = (xgId: string, password: string) =>
   routes.login(post("/api/player/login", { xgId, password }));
 const redeem = (body: Record<string, unknown>) =>
   routes.redeem(post("/api/player/redeem-code", body));
+/** The player's current session_version (016). */
+const versionOf = async (playerId: string) =>
+  (await sql`select session_version from player_credential where player_id=${playerId}`)[0]
+    .session_version as number;
+/** Wrong codes counted for an XG ID from the test's "local" address (rate_limit). */
+const codeFailures = async (xgId: string) => {
+  const { rateKey } = await import("../src/lib/rate-limit");
+  const key = rateKey(`player-redeem-code:local:${Number(xgId.slice(3))}`);
+  return ((await sql`select hits from rate_limit where key=${key} and expires_at >= now()`)[0]?.hits ?? 0) as number;
+};
 
 let activated: { xgId: string; playerId: string; password: string; token: string };
 
@@ -378,6 +388,8 @@ test("the player hub reads only the session's own data; logout clears the cookie
   assert.equal(out.status, 200);
   assert.match(out.headers.get("set-cookie")!, /^xg_player_session=; .*Max-Age=0/);
   assert.match(out.headers.getSetCookie()[1], /^xg_player_hint=; .*Max-Age=0/);
+  // F3: the session is over on the server too, so a copy of the cookie is useless.
+  assert.equal((await routes.me(get("/api/player/me", activated.token))).status, 401);
 });
 
 test("five wrong passwords lock the XG ID for 15 minutes; success resets the count", { skip }, async () => {
@@ -447,8 +459,7 @@ test("organizer codes: main admins only, shown once, stored as a keyed hash, old
 });
 let legacyCode = "";
 
-test("claiming: one use only, nickname set and locked once, wrong codes count toward the lockout", { skip }, async () => {
-  // The failure above counted once; three more wrong codes.
+test("claiming: one use only, nickname set and locked once, wrong codes count toward the code limit only", { skip }, async () => {
   for (const code of ["AAAAAA", "BBBBBB", "CCCCCC"])
     assert.equal((await redeem({ xgId: legacy.xgId, code, newPassword: "Claimed pass 1" })).status, 401);
   // The right code with a taken nickname: refused without using the code or adding a failure.
@@ -456,7 +467,9 @@ test("claiming: one use only, nickname set and locked once, wrong codes count to
   assert.equal(clash.status, 409);
   const [state] = await sql`select c.failed_attempts,(select used_at from player_one_time_code o where o.player_id=c.player_id and o.revoked_at is null) as used_at
     from player_credential c where c.player_id=${legacy.playerId}`;
-  assert.deepEqual(state, { failed_attempts: 4, used_at: null });
+  // F5: wrong codes never touch the sign-in lock; they have their own counter.
+  assert.deepEqual(state, { failed_attempts: 0, used_at: null });
+  assert.equal(await codeFailures(legacy.xgId), 3);
   const res = await redeem({ xgId: legacy.xgId, code: legacyCode.toLowerCase(), newPassword: "Claimed pass 1", displayNickname: "Old Timer" });
   assert.equal(res.status, 200);
   const token = tokenOf(res)!;
@@ -482,10 +495,12 @@ test("claiming: one use only, nickname set and locked once, wrong codes count to
   // moment ago; move it back so a session from 10 seconds ago is still valid.)
   await sql`update player_credential set password_changed_at=now()-interval '30 seconds' where player_id=${legacy.playerId}`;
   const [{ now }] = await sql`select floor(extract(epoch from now()))::int as now`;
-  const old = auth.signSession({ playerId: legacy.playerId, xgId: legacy.xgId }, now - 10);
+  const sv = await versionOf(legacy.playerId);
+  assert.equal(sv, 2, "claiming raised the session version from 1");
+  const old = auth.signSession({ playerId: legacy.playerId, xgId: legacy.xgId, sv }, now - 10);
   assert.equal((await routes.me(get("/api/player/me", old))).status, 200);
   // A session older than the current password is already refused.
-  const older = auth.signSession({ playerId: legacy.playerId, xgId: legacy.xgId }, now - 60);
+  const older = auth.signSession({ playerId: legacy.playerId, xgId: legacy.xgId, sv }, now - 60);
   assert.equal((await routes.me(get("/api/player/me", older))).status, 401);
   const done = await redeem({ xgId: legacy.xgId, code: reset.code, newPassword: "Reset pass 12" });
   assert.equal(done.status, 200);
@@ -496,7 +511,7 @@ test("claiming: one use only, nickname set and locked once, wrong codes count to
   assert.equal((await sql`select display_nickname from player where id=${legacy.playerId}`)[0].display_nickname, "Old Timer");
 });
 
-test("codes expire after 24 hours, and five wrong codes lock redemption too", { skip }, async () => {
+test("codes expire after 24 hours, and five wrong codes lock redemption (not sign-in)", { skip }, async () => {
   const reset = await issue(legacy.playerId, { purpose: "reset" }, asAdmin);
   const [row] = await sql`select extract(epoch from expires_at - created_at)::int as seconds
     from player_one_time_code where player_id=${legacy.playerId} and used_at is null and revoked_at is null`;
@@ -510,9 +525,10 @@ test("codes expire after 24 hours, and five wrong codes lock redemption too", { 
   for (let i = 0; i < 4; i++) statuses.push((await redeem({ xgId: legacy.xgId, code: "ZZZZZZ", newPassword: "Wrong code 1" })).status);
   assert.deepEqual(statuses, [401, 401, 401, 429], "the expired attempt counted as the first failure");
   assert.equal((await redeem({ xgId: legacy.xgId, code: fresh.code, newPassword: "Locked out 1" })).status, 429);
-  // The same lock stops sign-in.
-  assert.equal((await login(legacy.xgId, "Reset pass 12")).status, 429);
-  await sql`update player_credential set locked_until=now()-interval '1 second' where player_id=${legacy.playerId}`;
+  // F5: wrong codes don't lock sign-in.
+  assert.equal((await login(legacy.xgId, "Reset pass 12")).status, 200);
+  // The code limit ends with its window.
+  await sql`update rate_limit set expires_at=now()-interval '1 second'`;
   assert.equal((await redeem({ xgId: legacy.xgId, code: fresh.code, newPassword: "Unlocked pass 1" })).status, 200);
 });
 
@@ -646,7 +662,7 @@ test("F3: sessions issued before a password reset stop working, even in the same
   const me = async (token: string) => (await routes.me(get("/api/player/me", token))).status;
   const [{ now }] = await sql`select floor(extract(epoch from now()))::int as now`;
   // A session minted at the database's current second, and a real sign-in.
-  const sameSecond = auth.signSession({ playerId, xgId }, now);
+  const sameSecond = auth.signSession({ playerId, xgId, sv: await versionOf(playerId) }, now);
   const signedIn = tokenOf(await login(xgId, "Unlocked pass 1"))!;
   assert.deepEqual([await me(sameSecond), await me(signedIn)], [200, 200]);
 
@@ -670,8 +686,7 @@ test("F3: sessions issued before a password reset stop working, even in the same
 
 test("F3: a wrong or used code is refused before the new password is hashed, and still counts", { skip }, async () => {
   const { xgId, playerId } = legacy;
-  const failures = async () =>
-    (await sql`select failed_attempts from player_credential where player_id=${playerId}`)[0].failed_attempts;
+  const failures = () => codeFailures(xgId);
   const start = await failures();
   // No live code at all: refused and counted, nothing written to the account.
   const [{ hash: before }] = await sql`select password_hash as hash from player_credential where player_id=${playerId}`;
@@ -681,7 +696,6 @@ test("F3: a wrong or used code is refused before the new password is hashed, and
     (await sql`select password_hash as hash from player_credential where player_id=${playerId}`)[0].hash,
     before,
   );
-  await sql`update player_credential set failed_attempts=0 where player_id=${playerId}`;
 });
 
 test("F4: a WhatsApp correction revokes every unused claim and reset code in the same transaction", { skip }, async () => {
@@ -707,4 +721,160 @@ test("F4: a WhatsApp correction revokes every unused claim and reset code in the
   // A new code, sent to the new number, works.
   const fresh = await issue(moved.playerId, { purpose: "claim" }, asAdmin);
   assert.equal((await redeem({ xgId: moved.code, code: fresh.code, newPassword: "New number 1" })).status, 200);
+});
+
+/* ───────── Pass 2b: server-side session revocation (F3) and lockout hardening (F5) ───────── */
+
+const meStatus = async (token: string) => (await routes.me(get("/api/player/me", token))).status;
+
+test("F3: signing out ends the session on the server: every device and every copied cookie", { skip }, async () => {
+  const { xgId, playerId, password } = activated;
+  const phone = tokenOf(await login(xgId, password))!;
+  const laptop = tokenOf(await login(xgId, password))!;
+  const copied = `${phone}`; // e.g. lifted from a shared computer
+  const before = await versionOf(playerId);
+  assert.equal(auth.verifySession(phone)!.sv, before, "new sessions carry the current version");
+  assert.deepEqual([await meStatus(phone), await meStatus(laptop), await meStatus(copied)], [200, 200, 200]);
+  const out = await routes.logout(post("/api/player/logout", {}, phone));
+  assert.equal(out.status, 200);
+  assert.match(out.headers.get("set-cookie")!, /^xg_player_session=; .*Max-Age=0/);
+  assert.equal(await versionOf(playerId), before + 1);
+  assert.deepEqual([await meStatus(phone), await meStatus(laptop), await meStatus(copied)], [401, 401, 401]);
+  // A revoked copy can't keep signing the player out (nothing changes).
+  assert.equal((await routes.logout(post("/api/player/logout", {}, copied))).status, 200);
+  assert.equal(await versionOf(playerId), before + 1);
+  // No cookie, or junk: the cookies are cleared and nothing else happens.
+  assert.equal((await routes.logout(post("/api/player/logout", {}))).status, 200);
+  assert.equal((await routes.logout(post("/api/player/logout", {}, "junk.token"))).status, 200);
+  // Another site can't sign the player out.
+  const again = tokenOf(await login(xgId, password))!;
+  const crossSite = new Request(`${ORIGIN}/api/player/logout`, {
+    method: "POST",
+    headers: { origin: "https://rival.example", cookie: `xg_player_session=${again}` },
+  });
+  assert.equal((await routes.logout(crossSite)).status, 403);
+  assert.equal(await meStatus(again), 200);
+  assert.equal(auth.verifySession(again)!.sv, before + 1);
+});
+
+test("F3: a password reset ends a copied cookie through the session version alone", { skip }, async () => {
+  const { xgId, playerId } = legacy;
+  const copied = tokenOf(await login(xgId, "Same second 2"))!;
+  assert.equal(await meStatus(copied), 200);
+  const before = await versionOf(playerId);
+  const reset = await issue(playerId, { purpose: "reset" }, asAdmin);
+  const done = await redeem({ xgId, code: reset.code, newPassword: "Version reset 1" });
+  assert.equal(done.status, 200);
+  assert.equal(await versionOf(playerId), before + 1, "raised in the redemption transaction");
+  assert.equal(auth.verifySession(tokenOf(done)!)!.sv, before + 1);
+  // Even with the password-change time moved back before the copy was issued,
+  // the version on its own refuses it.
+  await sql`update player_credential set password_changed_at=now()-interval '1 hour' where player_id=${playerId}`;
+  assert.equal(await meStatus(copied), 401);
+  assert.equal(await meStatus(tokenOf(done)!), 200);
+});
+
+test("F3: a cookie from before 016 (no version) works while session_version is 1 and dies once it is 2", { skip }, async () => {
+  const { xgId, playerId } = activated;
+  // An account as migration 016 leaves it: version 1, password set earlier.
+  await sql`update player_credential set session_version=1, password_changed_at=now()-interval '1 minute' where player_id=${playerId}`;
+  const [{ now }] = await sql`select floor(extract(epoch from now()))::int as now`;
+  const legacyCookie = auth.signSession({ playerId, xgId }, now - 5);
+  const copy = `${legacyCookie}`;
+  assert.equal(auth.verifySession(legacyCookie)!.sv, undefined, "the pre-016 shape");
+  assert.deepEqual([await meStatus(legacyCookie), await meStatus(copy)], [200, 200]);
+  // Signing out with it raises the version to 2: the cookie and its copy end.
+  assert.equal((await routes.logout(post("/api/player/logout", {}, legacyCookie))).status, 200);
+  assert.equal(await versionOf(playerId), 2);
+  assert.deepEqual([await meStatus(legacyCookie), await meStatus(copy)], [401, 401]);
+  // Any versionless cookie is refused from now on; one with the new version works.
+  assert.equal(await meStatus(auth.signSession({ playerId, xgId }, now - 5)), 401);
+  assert.equal(await meStatus(auth.signSession({ playerId, xgId, sv: 2 }, now - 5)), 200);
+});
+
+test("F5: five wrong passwords on an XG ID never block that player's code redemption", { skip }, async () => {
+  const { xgId, playerId } = legacy;
+  const statuses = [];
+  for (let i = 0; i < 5; i++) statuses.push((await login(xgId, "rival guess 1")).status);
+  assert.deepEqual(statuses, [401, 401, 401, 401, 429]);
+  assert.equal((await login(xgId, "Version reset 1")).status, 429, "sign-in is locked");
+  const reset = await issue(playerId, { purpose: "reset" }, asAdmin);
+  const done = await redeem({ xgId, code: reset.code, newPassword: "Recovered pass 1" });
+  assert.equal(done.status, 200, "recovery still works");
+  assert.equal(await meStatus(tokenOf(done)!), 200);
+  // The recovery lifts the sign-in lock as well.
+  const [credential] = await sql`select failed_attempts,locked_until from player_credential where player_id=${playerId}`;
+  assert.deepEqual({ ...credential }, { failed_attempts: 0, locked_until: null });
+  assert.equal((await login(xgId, "Recovered pass 1")).status, 200);
+
+  // Wrong codes from a rival's address block that address, not the player's.
+  const { redeemOneTimeCode, redeemInput } = await import("../src/lib/player-account");
+  const second = await issue(playerId, { purpose: "reset" }, asAdmin);
+  const attempt = (ip: string, code: string, newPassword: string) =>
+    redeemOneTimeCode(redeemInput.parse({ xgId, code, newPassword }), ip).then(
+      () => 200,
+      (error: { status?: number }) => error.status,
+    );
+  const rival = [];
+  for (let i = 0; i < 5; i++) rival.push(await attempt("198.51.100.66", "ZZZZZZ", "Rival pass 1"));
+  assert.deepEqual(rival, [401, 401, 401, 401, 429]);
+  assert.equal(await attempt("198.51.100.66", second.code, "Rival pass 1"), 429, "that address waits");
+  assert.equal(await attempt("203.0.113.10", second.code, "Recovered pass 2"), 200, "the player's address doesn't");
+});
+
+test("F5: sign-in answers an unknown XG ID exactly like a real one (no 429 existence oracle)", { skip }, async () => {
+  const run = async (xgId: string) => {
+    const out: [number, string][] = [];
+    for (let i = 0; i < 6; i++) {
+      const res = await login(xgId, "wrong guess 1");
+      out.push([res.status, (await res.json()).error]);
+    }
+    return out;
+  };
+  const accounts = async () => (await sql`select count(*)::int as n from player_credential`)[0].n;
+  const known = await accounts();
+  const real = await run(activated.xgId);
+  const unknown = await run("XG-8888"); // never issued
+  assert.deepEqual(unknown, real);
+  assert.deepEqual(real.map(([status]) => status), [401, 401, 401, 401, 429, 429]);
+  assert.equal(await accounts(), known, "an unknown XG ID creates no account rows");
+  // Old failures are forgotten the same way: after a day, four failures and one more don't lock.
+  await sql`update player_credential set locked_until=null,failed_attempts=0 where player_id=${activated.playerId}`;
+  await sql`delete from rate_limit`;
+  const { rateKey } = await import("../src/lib/rate-limit");
+  for (const xgId of [activated.xgId, "XG-8887"]) {
+    for (let i = 0; i < 4; i++) assert.equal((await login(xgId, "wrong guess 1")).status, 401);
+    await sql`update player_credential set updated_at=now()-interval '25 hours' where player_id=${activated.playerId}`;
+    await sql`update rate_limit set expires_at=now()-interval '1 second' where key=${rateKey("player-login-unknown:8887")}`;
+    assert.equal((await login(xgId, "wrong guess 1")).status, 401, `${xgId}: the count started again`);
+  }
+  await sql`update player_credential set locked_until=null,failed_attempts=0 where player_id=${activated.playerId}`;
+});
+
+test("F5: expired rate-limit rows are pruned in small batches; live counters stay", { skip }, async () => {
+  const { pruneExpiredRateLimits, maybePruneRateLimits, PRUNE_BATCH, PRUNE_EVERY_MS } = await import("../src/lib/rate-limit");
+  await sql`delete from rate_limit`;
+  const expired = PRUNE_BATCH + 50;
+  await sql`insert into rate_limit(key,hits,expires_at)
+    select 'expired-'||g,3,now()-g*interval '1 minute' from generate_series(1,${expired}) g`;
+  await sql`insert into rate_limit(key,hits,expires_at)
+    select 'live-'||g,1,now()+interval '10 minutes' from generate_series(1,5) g`;
+  assert.equal(await pruneExpiredRateLimits(), PRUNE_BATCH, "one bounded batch");
+  assert.equal(await pruneExpiredRateLimits(), 50);
+  assert.equal(await pruneExpiredRateLimits(), 0);
+  const left = await sql`select key from rate_limit order by key`;
+  assert.deepEqual(left.map((r) => r.key), ["live-1", "live-2", "live-3", "live-4", "live-5"]);
+  // Piggybacked on counter writes at most once per PRUNE_EVERY_MS per instance.
+  await sql`insert into rate_limit(key,hits,expires_at) values('expired-a',1,now()-interval '1 hour')`;
+  const t = Date.now() + 10 * PRUNE_EVERY_MS;
+  assert.equal(await maybePruneRateLimits(t), true);
+  await sql`insert into rate_limit(key,hits,expires_at) values('expired-b',1,now()-interval '1 hour')`;
+  assert.equal(await maybePruneRateLimits(t + 1000), false, "not again within the interval");
+  assert.deepEqual(
+    (await sql`select key from rate_limit where key like 'expired-%'`).map((r) => r.key),
+    ["expired-b"],
+  );
+  assert.equal(await maybePruneRateLimits(t + PRUNE_EVERY_MS), true);
+  assert.equal((await sql`select count(*)::int as n from rate_limit where expires_at < now()`)[0].n, 0);
+  assert.equal((await sql`select count(*)::int as n from rate_limit`)[0].n, 5);
 });

@@ -180,9 +180,35 @@ test("one-time codes: 6 characters, no 0/O/1/I, keyed hash per player and purpos
     assert.equal(auth.oneTimeCodeInput.safeParse(bad).success, false, bad);
 });
 
-test("brute force: five failures lock an XG ID for 15 minutes", () => {
+test("brute force: five failures lock an XG ID for 15 minutes; codes have their own limits", () => {
   assert.equal(auth.LOCK_AFTER_FAILURES, 5);
   assert.equal(auth.LOCK_MINUTES, 15);
+  assert.equal(auth.FAILURE_MEMORY_HOURS, 24);
+  assert.equal(auth.CODE_FAILURES_PER_ADDRESS, 5);
+  assert.equal(auth.CODE_FAILURES_PER_ACCOUNT, 20);
+  assert.equal(auth.CODE_FAILURE_WINDOW_MINUTES, 60);
+});
+
+test("F3: sessions carry their session version; legacy sessions without one count as version 1", () => {
+  const iat = now();
+  const legacy = auth.signSession({ playerId: PLAYER, xgId: "XG-0007" }, iat);
+  const versioned = auth.signSession({ playerId: PLAYER, xgId: "XG-0007", sv: 3 }, iat);
+  const a = auth.verifySession(legacy)!;
+  const b = auth.verifySession(versioned)!;
+  assert.equal("sv" in a, false, "a pre-016 cookie has no version field");
+  assert.equal(auth.sessionVersion(a), 1);
+  assert.equal(b.sv, 3);
+  assert.equal(auth.sessionVersion(b), 3);
+  // A version that isn't a positive whole number is refused, even when signed.
+  const mint = (sv: unknown) => {
+    const body = Buffer.from(
+      JSON.stringify({ kind: "player", playerId: PLAYER, xgId: "XG-0007", iat, exp: iat + auth.SESSION_SECONDS, sv }),
+    ).toString("base64url");
+    return `${body}.${createHmac("sha256", SECRET).update("xg-player-session:v1." + body).digest("base64url")}`;
+  };
+  assert.ok(auth.verifySession(mint(2)));
+  for (const bad of [0, -1, 1.5, "2", null, 2 ** 31])
+    assert.equal(auth.verifySession(mint(bad)), null, String(bad));
 });
 
 test("registration tiers: registered needs a password and nickname, guests never send them", async () => {

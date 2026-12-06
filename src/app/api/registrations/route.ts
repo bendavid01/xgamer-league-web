@@ -1,4 +1,5 @@
 import { body, endpoint, HttpError, response } from "@/lib/api";
+import { clientIp } from "@/lib/client-ip";
 import {
   newPlayerRegistrationInput,
   registrationConfigured,
@@ -17,10 +18,7 @@ export async function POST(request: Request) {
       );
     if (!request) throw new HttpError(400, "Missing request.");
     const raw = await body(request);
-    const ip = process.env.VERCEL
-      ? request.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim()
-      : "local";
-    if (!ip) throw new HttpError(503, "Abuse protection is unavailable.");
+    const ip = clientIp(request);
     if (raw && typeof raw === "object" && raw.kind === "existing") {
       const parsed = returningRegistrationInput.safeParse(raw);
       if (!parsed.success)

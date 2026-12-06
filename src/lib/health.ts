@@ -36,6 +36,7 @@ export const KNOWN_MIGRATIONS = [
   "013_player_accounts",
   "014_registration_tiers",
   "015_knockout_matchups",
+  "016_indexes_and_session_version",
 ];
 
 const n = (v: unknown) => Number(v ?? 0);

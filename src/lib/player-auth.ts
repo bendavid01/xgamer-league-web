@@ -100,7 +100,18 @@ export type PlayerSession = {
   /** Issued at, seconds since the epoch (database clock). */
   iat: number;
   exp: number;
+  /**
+   * The player's session_version when this session was issued (migration 016).
+   * Sessions from before 016 have none and count as version 1, the column's
+   * default. Sign-out and a password reset or claim raise the version, which
+   * ends every earlier session.
+   */
+  sv?: number;
 };
+
+/** The version a session counts as: legacy sessions without one are version 1. */
+export const sessionVersion = (session: Pick<PlayerSession, "sv">) =>
+  session.sv ?? 1;
 
 const sessionShape = z.strictObject({
   kind: z.literal("player"),
@@ -108,6 +119,7 @@ const sessionShape = z.strictObject({
   xgId: z.string().regex(/^XG-\d{4,10}$/),
   iat: z.number().int().positive(),
   exp: z.number().int().positive(),
+  sv: z.number().int().min(1).max(2_147_483_647).optional(),
 });
 
 /**
@@ -129,8 +141,12 @@ const sign = (body: string, secret: string) =>
     .update(SESSION_CONTEXT + body)
     .digest();
 
+/**
+ * Signs a session. Sign-in and code redemption always pass the player's
+ * current session version; leaving it out mints the legacy (pre-016) shape.
+ */
 export function signSession(
-  who: { playerId: string; xgId: string },
+  who: { playerId: string; xgId: string; sv?: number },
   iat: number,
   secret = sessionSecret(),
 ) {
@@ -140,6 +156,7 @@ export function signSession(
     xgId: who.xgId,
     iat,
     exp: iat + SESSION_SECONDS,
+    ...(who.sv === undefined ? {} : { sv: who.sv }),
   };
   const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
   return `${body}.${sign(body, secret).toString("base64url")}`;
@@ -225,9 +242,24 @@ export function playerSessionFrom(request: Request) {
 
 /* ───────────────────────── Brute force ───────────────────────── */
 
-/** Failed sign-ins and code redemptions share one counter per XG ID. */
+/**
+ * Wrong passwords lock an XG ID's sign-in: the fifth failure in a row locks it
+ * for LOCK_MINUTES. Failures older than FAILURE_MEMORY_HOURS are forgotten.
+ * Unknown XG IDs keep the same count (in rate_limit), so a 429 never shows
+ * whether an account exists.
+ *
+ * Code redemption has its own counters and never reads the sign-in lock, so
+ * wrong passwords from someone else can't stop a player recovering their
+ * account (F5). A successful redemption also lifts the sign-in lock.
+ */
 export const LOCK_AFTER_FAILURES = 5;
 export const LOCK_MINUTES = 15;
+export const FAILURE_MEMORY_HOURS = 24;
+
+/** Wrong codes: per address and XG ID, and per XG ID from every address. */
+export const CODE_FAILURES_PER_ADDRESS = 5;
+export const CODE_FAILURES_PER_ACCOUNT = 20;
+export const CODE_FAILURE_WINDOW_MINUTES = 60;
 
 /* ───────────────────────── Nicknames ───────────────────────── */
 
