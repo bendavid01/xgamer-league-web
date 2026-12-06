@@ -24,7 +24,7 @@ import {
   type Holders,
 } from "@/lib/champions";
 import { codeNumber } from "@/lib/codes";
-import { STATUS_LABEL } from "@/lib/tournaments";
+import { DataUnavailableError, STATUS_LABEL } from "@/lib/tournaments";
 import {
   FORMAT_SHORT,
   formatChoice,
@@ -72,16 +72,20 @@ export default async function TournamentChampions({
 }) {
   const [{ id }, { tab: raw }] = await Promise.all([params, searchParams]);
   if (!/^[a-z0-9-]{3,80}$/.test(id)) notFound();
-  const data = await getChampionsTournament(id);
-  if (!data) {
-    if (!process.env.DATABASE_URL)
-      return (
-        <div className="page-shell py-12">
-          <Unavailable />
-        </div>
-      );
-    notFound();
-  }
+  // A database failure is "temporarily unavailable", never a 404.
+  const data = await getChampionsTournament(id).catch(
+    (error: unknown) => {
+      if (error instanceof DataUnavailableError) return "unavailable" as const;
+      throw error;
+    },
+  );
+  if (data === "unavailable" || (!data && !process.env.DATABASE_URL))
+    return (
+      <div className="page-shell py-12">
+        <Unavailable />
+      </div>
+    );
+  if (!data) notFound();
   const t = data.tournament;
   const tab: Tab = TABS.find((x) => x.key === raw)?.key ?? "podium";
   const byId = new Map(data.players.map((p) => [p.id, p]));

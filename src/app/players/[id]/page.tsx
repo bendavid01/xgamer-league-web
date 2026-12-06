@@ -37,8 +37,12 @@ export default async function PlayerProfile({
     permanentRedirect(
       `/players/${playerCode(no)}${focusId ? `?t=${encodeURIComponent(focusId)}` : ""}`,
     );
-  const [profile, records] = await Promise.all([getProfile(id), getRecords()]);
+  // The player first: an unknown XG ID costs one query, nothing else.
+  const profile = await getProfile(id);
   if (!profile) notFound();
+  // All-time honours need the full boards: the shared cached records (cheap
+  // after the first request, refreshed when an organizer changes results).
+  const records = await getRecords();
   const view = profileViewModel(profile, records, focusId);
   // Keyed by player and scope: moving to another profile starts fresh (scope, tab, filter).
   return (

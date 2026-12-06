@@ -9,6 +9,8 @@ import {
 } from "./audit-text";
 import { codeNumber, playerCode } from "./codes";
 import { db } from "./db";
+import { invalidatePublicData } from "./public-cache";
+import { boundTransaction } from "./tx-limits";
 import { canonicalPhone } from "./phone";
 import { fingerprint } from "./private-data";
 import {
@@ -174,7 +176,8 @@ export async function executeReturningRegistration(
   // staff. Keep that decision with the existing player-identity permission.
   const organizer = await resolve("players", t);
   requireRegistrationReviewer(organizer);
-  return db().begin(async (tx) => {
+  const out = await db().begin(async (tx) => {
+    await boundTransaction(tx);
     await lockRegistrationReviewTournament(tx, t, c.action !== "returning.reject");
     if (c.action === "returning.add")
       return addVerifiedEntry(tx, organizer, {
@@ -232,6 +235,9 @@ export async function executeReturningRegistration(
       claimId: request.id,
     });
   });
+  // Rosters are public: expire the cached copies once this has committed.
+  invalidatePublicData();
+  return out;
 }
 
 type VerifiedEntry = {

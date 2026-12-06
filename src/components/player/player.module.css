@@ -1,7 +1,7 @@
 /*
- * XG player surfaces: /login and the /dashboard hub. Scoped under .pw so
- * nothing reaches the public site. Same tokens as the Organizer Manager, with
- * cyan as the player accent. Static: no background animation.
+ * The /dashboard Player Hub. Scoped under .pw so nothing reaches the public
+ * site. Same tokens as the Organizer Manager, with cyan as the player accent.
+ * Static: no background animation. /login has its own login.module.css.
  */
 
 .pw {
@@ -116,7 +116,6 @@
 .primary:focus-visible,
 .ghost:focus-visible,
 .link:focus-visible,
-.tab:focus-visible,
 .navItem:focus-visible {
   outline: 2px solid var(--pw-cyan-2);
   outline-offset: 2px;
@@ -176,206 +175,6 @@
 .pill[data-tone="red"] {
   color: var(--pw-red);
   background: rgba(225, 29, 72, 0.14);
-}
-
-/* ─────────────── /login ─────────────── */
-
-.login {
-  min-height: 100vh;
-  min-height: 100dvh;
-  /* Clear room under the floating public navbar before the heading and cards. */
-  padding: clamp(56px, 8vw, 104px) 16px 72px;
-  background:
-    radial-gradient(
-      60rem 30rem at 15% -10%,
-      rgba(56, 189, 248, 0.08),
-      transparent 60%
-    ),
-    radial-gradient(
-      50rem 28rem at 100% 0%,
-      rgba(105, 69, 232, 0.08),
-      transparent 60%
-    ),
-    var(--pw-canvas);
-}
-.loginInner {
-  max-width: 1040px;
-  margin: 0 auto;
-}
-.loginHead {
-  margin-bottom: 28px;
-}
-.eyebrow {
-  font-family: var(--font-mono), monospace;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--pw-cyan-2);
-}
-.loginTitle {
-  margin: 8px 0 6px;
-  font-size: clamp(28px, 4vw, 40px);
-  font-weight: 800;
-  color: #fff;
-}
-.loginSub {
-  max-width: 60ch;
-  color: var(--pw-dim);
-}
-.cards {
-  display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-  gap: 20px;
-  align-items: start;
-}
-.card {
-  position: relative;
-  padding: 24px;
-  border: 1px solid var(--pw-line);
-  border-radius: 18px;
-  background: var(--pw-card);
-  box-shadow:
-    var(--pw-glass),
-    0 24px 60px rgba(0, 0, 0, 0.35);
-}
-.cardActive {
-  border-color: rgba(56, 189, 248, 0.32);
-}
-.cardActive::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto;
-  height: 2px;
-  border-radius: 18px 18px 0 0;
-  background: linear-gradient(
-    90deg,
-    var(--pw-cyan),
-    var(--pw-violet-2) 80%,
-    transparent
-  );
-}
-.cardHead {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  margin-bottom: 18px;
-}
-.mark {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 52px;
-  height: 52px;
-  border-radius: 14px;
-  font-family: var(--font-mono), monospace;
-  font-size: 17px;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-}
-.markXg {
-  color: #04121a;
-  background: linear-gradient(
-    145deg,
-    #e6fbff,
-    var(--pw-cyan-2) 45%,
-    var(--pw-cyan)
-  );
-  box-shadow:
-    var(--pw-glass),
-    0 10px 28px rgba(56, 189, 248, 0.28);
-}
-.markXgm {
-  color: #ede9fe;
-  background: linear-gradient(145deg, #4c3a9e, #2a1f63);
-  box-shadow: var(--pw-glass);
-}
-.cardTitle {
-  margin: 0;
-  font-size: 19px;
-  font-weight: 750;
-  color: #fff;
-}
-.cardSub {
-  margin: 2px 0 0;
-  font-size: 13px;
-  color: var(--pw-dim);
-}
-.segment {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px;
-  padding: 4px;
-  margin-bottom: 18px;
-  border: 1px solid var(--pw-line-2);
-  border-radius: 12px;
-  background: var(--pw-card-2);
-}
-.tab {
-  min-height: 40px;
-  padding: 0 10px;
-  border-radius: 9px;
-  font-size: 14px;
-  font-weight: 650;
-  color: var(--pw-dim);
-}
-.tab:hover {
-  color: #fff;
-}
-.tab[aria-selected="true"] {
-  color: #04121a;
-  background: linear-gradient(135deg, var(--pw-cyan-2), var(--pw-cyan));
-}
-.form {
-  display: grid;
-  gap: 14px;
-}
-.note {
-  padding: 10px 12px;
-  border-left: 3px solid var(--pw-violet-2);
-  border-radius: 6px;
-  font-size: 13px;
-  color: #c9cfdd;
-  background: rgba(105, 69, 232, 0.08);
-}
-.below {
-  margin-top: 18px;
-  padding-top: 16px;
-  border-top: 1px solid var(--pw-line);
-  font-size: 14px;
-  color: var(--pw-dim);
-}
-.locked {
-  border-color: rgba(146, 120, 250, 0.22);
-  background:
-    linear-gradient(160deg, rgba(105, 69, 232, 0.1), transparent 55%),
-    var(--pw-card-2);
-}
-.locked > * {
-  opacity: 0.86;
-}
-/* Room for the Coming soon badge beside the title. */
-.locked .cardHead {
-  padding-right: 112px;
-}
-.lockBadge {
-  position: absolute;
-  top: 18px;
-  right: 18px;
-}
-.lockList {
-  display: grid;
-  gap: 8px;
-  margin: 16px 0 20px;
-  padding: 0;
-  list-style: none;
-  font-size: 14px;
-  color: var(--pw-dim);
-}
-.lockList li::before {
-  content: "—";
-  margin-right: 8px;
-  color: var(--pw-violet-2);
 }
 /* ─────────────── /dashboard ─────────────── */
 
@@ -1524,9 +1323,6 @@ a.tCardTitle:hover {
     min-width: 44px;
     padding: 0;
   }
-  .cards {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .hub {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1602,9 +1398,6 @@ a.tCardTitle:hover {
   /* Narrow phones: the crest alone, so the identity chip and actions fit one row. */
   .topBrandWord {
     display: none;
-  }
-  .card {
-    padding: 18px;
   }
   .playerCard {
     padding: 18px;

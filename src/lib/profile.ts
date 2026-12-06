@@ -101,11 +101,12 @@ export const getProfile = cache(async (code: string) => {
   // identity with no public tournament history still has no public profile.
   if (player.retired && !tournaments.length) return null;
   const ids = tournaments.map((t) => t.id);
-  const [fixtures, podium, qualified] = ids.length
+  // Only the tournaments this player took part in. Each one's full league
+  // fixture list is still read: their finishing position needs the table.
+  const [fixtures, podium, qualified, entrants] = ids.length
     ? await Promise.all([
         sql<
           {
-            id: string;
             tournament_id: string;
             round: number;
             slot: number;
@@ -114,7 +115,7 @@ export const getProfile = cache(async (code: string) => {
             home_score: number | null;
             away_score: number | null;
           }[]
-        >`select id,tournament_id,round,slot,home,away,home_score,away_score from fixture
+        >`select tournament_id,round,slot,home,away,home_score,away_score from fixture
           where tournament_id = any(${ids}) and stage='league' and away is not null`,
         sql<
           { tournament_id: string; place: number }[]
@@ -123,9 +124,21 @@ export const getProfile = cache(async (code: string) => {
         sql<
           { tournament_id: string; rank: number }[]
         >`select tournament_id,rank from qualification where tournament_id = any(${ids}) and player_id=${player.id}`,
+        tournamentParticipants(sql, ids),
       ])
-    : [[], [], []];
-  const entrants = ids.length ? await tournamentParticipants(sql, ids) : [];
+    : [[], [], [], []];
+  // Grouped once by tournament, not filtered again for every tournament.
+  const grouped = <T extends { tournament_id: string }>(rows: readonly T[]) => {
+    const by = new Map<string, T[]>();
+    for (const r of rows) {
+      const list = by.get(r.tournament_id);
+      if (list) list.push(r);
+      else by.set(r.tournament_id, [r]);
+    }
+    return by;
+  };
+  const fieldOf = grouped(entrants);
+  const fixturesOf = grouped(fixtures);
 
   const people = new Map(
     entrants.map((e) => [
@@ -137,9 +150,9 @@ export const getProfile = cache(async (code: string) => {
   const labels = new Map(tournaments.map((t) => [t.id, tournamentLabel(t)]));
 
   const career: CareerEntry[] = tournaments.map((t) => {
-    const field = entrants.filter((e) => e.tournament_id === t.id);
-    const results = fixtures
-      .filter((f) => f.tournament_id === t.id && f.home_score !== null)
+    const field = fieldOf.get(t.id) ?? [];
+    const results = (fixturesOf.get(t.id) ?? [])
+      .filter((f) => f.home_score !== null)
       .map((f) => ({
         home: f.home,
         away: f.away,
@@ -232,41 +245,13 @@ export const getProfile = cache(async (code: string) => {
     .filter((c) => c.finished && c.position)
     .map((c) => c.position!);
 
-  // Keyed by opponent and name: every guest shares GUEST_CODE.
-  const h2h = new Map<
-    string,
-    {
-      code: string;
-      name: string;
-      isGuest: boolean;
-      p: number;
-      w: number;
-      d: number;
-      l: number;
-      gf: number;
-      ga: number;
-    }
-  >();
+  // One source for head-to-head and every dossier number: playerAnalytics.
+  const all = playerAnalytics(playedMatches);
+  const playedIn = new Map<string, CareerMatch[]>();
   for (const m of playedMatches) {
-    const key = m.opponent.isGuest
-      ? `guest:${m.opponent.name}`
-      : m.opponent.code;
-    const r = h2h.get(key) ?? {
-      ...m.opponent,
-      p: 0,
-      w: 0,
-      d: 0,
-      l: 0,
-      gf: 0,
-      ga: 0,
-    };
-    r.p++;
-    r.gf += m.gf!;
-    r.ga += m.ga!;
-    if (m.outcome === "W") r.w++;
-    else if (m.outcome === "D") r.d++;
-    else r.l++;
-    h2h.set(key, r);
+    const list = playedIn.get(m.tournament);
+    if (list) list.push(m);
+    else playedIn.set(m.tournament, [m]);
   }
 
   return {
@@ -300,17 +285,13 @@ export const getProfile = cache(async (code: string) => {
     next: player.retired
       ? []
       : mine.filter((m) => !m.outcome && live.has(m.tournament)).slice(0, 5),
-    headToHead: [...h2h.values()].sort(
-      (a, b) => b.p - a.p || a.name.localeCompare(b.name),
-    ),
+    // Keyed by opponent and name (every guest shares GUEST_CODE), most played first.
+    headToHead: all.headToHead,
     // The dossier: the whole career and each tournament on its own.
     analytics: {
-      all: playerAnalytics(playedMatches),
+      all,
       byTournament: Object.fromEntries(
-        career.map((c) => [
-          c.id,
-          playerAnalytics(playedMatches.filter((m) => m.tournament === c.id)),
-        ]),
+        career.map((c) => [c.id, playerAnalytics(playedIn.get(c.id) ?? [])]),
       ) as Record<string, Analytics>,
     },
   };

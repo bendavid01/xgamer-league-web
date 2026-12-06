@@ -2,27 +2,37 @@
 import { motion, useReducedMotion } from "framer-motion";
 import { useState } from "react";
 import Link from "next/link";
-import { standings, type Entrant, type Result } from "@/lib/tournament";
+/** One standings row as the server already ranked it (tournament.ts standings()). */
+export type LeaderboardRow = {
+  id: string;
+  name: string;
+  group: string | null;
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  gd: number;
+  pts: number;
+};
 export default function LeaderboardClient({
-  teams,
-  matches,
+  standings,
   links = {},
   cutoff = null,
 }: {
-  teams: (Entrant & { group: string | null })[];
-  matches: Result[];
-  /** Player id → profile URL. */
+  /** Already in table order; nothing is recalculated in the browser. */
+  standings: LeaderboardRow[];
+  /** Player key → profile URL. */
   links?: Record<string, string>;
   /** League + Knockout: rows above this rank qualify (shown with a line). */
   cutoff?: number | null;
 }) {
   const reduced = useReducedMotion();
-  const groups = [...new Set(teams.map((t) => t.group || "Ungrouped"))].sort();
+  const groups = [
+    ...new Set(standings.map((t) => t.group || "Ungrouped")),
+  ].sort();
   const [selected, setSelected] = useState("All");
-  const rows = standings(teams, matches).filter(
-    (t) =>
-      selected === "All" ||
-      (teams.find((e) => e.id === t.id)?.group || "Ungrouped") === selected,
+  const rows = standings.filter(
+    (t) => selected === "All" || (t.group || "Ungrouped") === selected,
   );
   return (
     <>

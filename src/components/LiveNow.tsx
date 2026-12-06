@@ -1,9 +1,15 @@
+"use client";
 import Link from "next/link";
 import { ArrowRight, ExternalLink, Play } from "lucide-react";
-import type { ChannelStatus } from "@/lib/live";
+import { useLiveChannels } from "@/components/live/useLiveChannels";
 
-/** Homepage strip, shown only while an official channel is confirmed live. */
-export default function LiveNow({ live }: { live: ChannelStatus[] }) {
+/**
+ * Homepage strip, shown only while an official channel is confirmed live.
+ * Read in the browser from /api/live, so the homepage stays ISR; nothing
+ * renders (no placeholder, no shift) unless a channel is live.
+ */
+export default function LiveNow() {
+  const live = useLiveChannels();
   if (!live.length) return null;
   return (
     <section className="page-shell live-now" aria-label="XGamer is live">

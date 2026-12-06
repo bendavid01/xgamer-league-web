@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { Menu, X, ArrowUpRight, LayoutDashboard, LogIn } from "lucide-react";
 import Brand from "@/components/Brand";
 import { hasPlayerHint } from "@/components/playerHint";
+import { useLiveChannels } from "@/components/live/useLiveChannels";
 const items = [
   ["Tournaments", "/tournaments"],
   ["Champions", "/champions"],
@@ -21,12 +22,7 @@ const isCurrent = (pathname: string, href: string) =>
   href === "/tournaments"
     ? pathname === href || pathname.startsWith("/players")
     : pathname === href;
-export default function Navbar({
-  livePlatforms = [],
-}: {
-  /** Official channels confirmed live right now (e.g. ["YouTube", "Kick"]). */
-  livePlatforms?: string[];
-}) {
+export default function Navbar() {
   const toggle = useRef<HTMLButtonElement>(null);
   const reduced = useReducedMotion();
   const [open, setOpen] = useState(false);
@@ -34,6 +30,9 @@ export default function Navbar({
   const sentinel = useRef<HTMLSpanElement>(null);
   const [scrolled, setScrolled] = useState(false);
   const hidden = isWorkspace(pathname);
+  // Official channels confirmed live (e.g. ["YouTube", "Kick"]), read in the
+  // browser so no page waits on the streaming platforms. Not on workspaces.
+  const livePlatforms = useLiveChannels(!hidden).map((c) => c.name);
   // "Dashboard" for a signed-in XG player, "Login" otherwise. Read from a
   // display-only cookie after hydration, so public pages stay static.
   // Re-read on every render (each navigation re-renders the navbar).

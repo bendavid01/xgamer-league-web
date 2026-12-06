@@ -9,7 +9,7 @@ import {
 } from "lucide-react";
 import { PageTitle, Unavailable } from "@/components/LeagueUI";
 import { LaurelTrophy } from "@/components/ChampionsArt";
-import { getRecords } from "@/lib/records";
+import { getHallOfFame } from "@/lib/records";
 import { championsLanding } from "@/lib/champions";
 import {
   championTitle,
@@ -42,7 +42,8 @@ const LIVE_NOW: Partial<Record<PublicTournament["status"], string>> = {
  * The all-time tables live on /champions/rankings.
  */
 export default async function Champions() {
-  const [records, list] = await Promise.all([getRecords(), listTournaments()]);
+  // Only the Hall of Fame: no fixtures or career totals are loaded here.
+  const [hall, list] = await Promise.all([getHallOfFame(), listTournaments()]);
   const heading = (
     <PageTitle
       compact
@@ -51,7 +52,7 @@ export default async function Champions() {
       description={SUBTITLE}
     />
   );
-  if (!records)
+  if (!hall)
     return (
       <div className="page-shell py-12">
         <div className="champ-home">
@@ -64,7 +65,7 @@ export default async function Champions() {
   // gets the one slim live line instead, never a Hall of Fame row.
   const { completed, live, unconfirmed } = championsLanding(
     list,
-    new Set(records.hall.map((h) => h.id)),
+    new Set(hall.map((h) => h.id)),
   );
 
   return (
@@ -84,9 +85,9 @@ export default async function Champions() {
               </p>
             </div>
           </div>
-          {records.hall.length || unconfirmed.length ? (
+          {hall.length || unconfirmed.length ? (
             <ul className="champ-fame-list">
-              {records.hall.map((h) => {
+              {hall.map((h) => {
                 const champion = h.places[0];
                 return (
                   <li key={h.id}>

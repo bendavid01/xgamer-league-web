@@ -1131,7 +1131,7 @@ test(
     );
     const pub = (await tournaments.getTournament(H))!;
     for (const p of pub.players) assert.equal(p.team, current.get(p.id));
-    const champs = (await tournaments.getChampions()).find((c) => c.id === H)!;
+    const champs = (await tournaments.getChampions())!.find((c) => c.id === H)!;
     assert.equal(champs.places[0].team, current.get(P.ace.player)); // "Lions Reborn", not "Lions"
     const hall = (await getRecords())!.hall.find((h) => h.id === H)!;
     assert.equal(hall.places[0]!.team, current.get(P.ace.player));
@@ -1163,7 +1163,7 @@ test(
         pub.players.find((p) => p.id === P.ace.player)!.team,
         "Lions",
       );
-      const champs = (await tournaments.getChampions()).find(
+      const champs = (await tournaments.getChampions())!.find(
         (c) => c.id === H,
       )!;
       assert.equal(champs.places[0].team, "Lions");

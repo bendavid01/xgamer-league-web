@@ -1,6 +1,6 @@
 import { db } from "./db";
 import { actor } from "./api";
-import { getRecords, RANKING_POINTS } from "./records";
+import { loadRecords, RANKING_POINTS } from "./records";
 import { getLeague } from "./league";
 import { playerCode } from "./codes";
 import { OUTSIDE_MIGRATIONS, outsideMigrationStatus } from "./known-migrations";
@@ -355,7 +355,8 @@ export async function healthReport(
   const qMismatch =
     await sql`select t.name, t.qualifiers, count(q.*)::int c from tournament t join qualification q on q.tournament_id=t.id
       group by t.id having count(q.*) <> t.qualifiers`;
-  const records = await getRecords();
+  // Live rows, never the public cache: this compares against counts read now.
+  const records = await loadRecords().catch(() => null);
   const rankingOk =
     records?.players.every(
       (p) =>

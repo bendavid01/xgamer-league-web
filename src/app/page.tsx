@@ -6,6 +6,7 @@ import HomeIntro from "@/components/HomeIntro";
 import EditorialReveal from "@/components/EditorialReveal";
 import { XMark } from "@/components/Brand";
 import LiveNow from "@/components/LiveNow";
+import { Unavailable } from "@/components/LeagueUI";
 import TournamentTile from "@/components/TournamentTile";
 import KnockoutBoard from "@/components/KnockoutBoard";
 import {
@@ -13,7 +14,6 @@ import {
   getTournament,
   listTournaments,
 } from "@/lib/tournaments";
-import { getLiveStatus, liveNow } from "@/lib/live";
 import { publicTournamentView } from "@/lib/public-view";
 import { communityLinks } from "@/lib/community";
 import { PlayerName } from "@/components/PlayerName";
@@ -33,14 +33,15 @@ export default function Home() {
 }
 
 async function HomeSections() {
-  const [live, list, champions] = await Promise.all([
-    getLiveStatus().catch(() => []),
+  // The live banner reads /api/live in the browser (LiveNow), never here.
+  const [list, champions] = await Promise.all([
     listTournaments(),
     getChampions(),
   ]);
   // Current champion of each competition (latest season) and each one-off cup.
   const seen = new Set<string>();
-  const current = champions
+  // null = the database failed: leave the shelf out rather than imply none.
+  const current = (champions ?? [])
     .filter((c) => {
       const key = c.competition?.toLowerCase() ?? `cup:${c.id}`;
       if (seen.has(key)) return false;
@@ -55,12 +56,16 @@ async function HomeSections() {
     await Promise.all(
       running
         .filter((t) => t.status === "knockout")
-        .map(async (t) => [t.id, await getTournament(t.id)] as const),
+        // A board that can't be read right now is simply left out.
+        .map(
+          async (t) =>
+            [t.id, await getTournament(t.id).catch(() => null)] as const,
+        ),
     ),
   );
   return (
     <>
-      <LiveNow live={liveNow(live)} />
+      <LiveNow />
 
       <section
         id="whats-on"
@@ -74,7 +79,10 @@ async function HomeSections() {
         <h2 id="whats-on-title" className="sr-only">
           Active and upcoming tournaments
         </h2>
-        {running.length + upcoming.length ? (
+        {!list && process.env.DATABASE_URL ? (
+          // The database failed: say so, never "no tournament is running".
+          <Unavailable />
+        ) : running.length + upcoming.length ? (
           <ul className="xg-tiles">
             {[...running, ...upcoming].map((t) => (
               <li key={t.id}>

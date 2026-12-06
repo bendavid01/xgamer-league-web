@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { Lock } from "lucide-react";
 import { clearPlayerHint } from "../playerHint";
-import s from "./player.module.css";
+import s from "./login.module.css";
 
 type Mode = "signin" | "claim";
 

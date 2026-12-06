@@ -1,4 +1,5 @@
 import { randomBytes, randomInt } from "node:crypto";
+import type { TransactionSql } from "postgres";
 import { z } from "zod";
 import { db } from "./db";
 import { actor, allowedOrigin, HttpError } from "./api";
@@ -36,6 +37,8 @@ import {
   requireRegistrationReviewer,
 } from "./registration-review";
 import { MAX_OPPONENTS, MAX_REVIEW_BATCH } from "./limits";
+import { invalidatePublicData } from "./public-cache";
+import { boundTransaction } from "./tx-limits";
 
 /* ─────────────────────────── Commands ─────────────────────────── */
 
@@ -475,9 +478,21 @@ export async function execute(raw: unknown, resolve = actor) {
 
 type Who = Pick<Actor, "id" | "role"> & { name?: string };
 
-/** Applies an already-authorized command. Exported for integration tests. */
+/**
+ * Applies an already-authorized command. Exported for integration tests.
+ * Once it commits, the public site's cached data is expired at once, so the
+ * new scores, standings, rosters and podiums show on the next request.
+ */
 export async function run(user: Who, c: Command) {
+  const outcome = await apply(user, c);
+  invalidatePublicData();
+  return outcome;
+}
+
+async function apply(user: Who, c: Command) {
   return db().begin(async (tx) => {
+    // Contended writes wait at most 5s for a lock and 15s per statement.
+    await boundTransaction(tx);
     let summary = "",
       affected: string | null = null,
       before: Record<string, unknown> = {},
@@ -896,23 +911,36 @@ export async function run(user: Who, c: Command) {
           "Confirm you verified these players on WhatsApp first.",
         );
       // Lock and check every entry first, then confirm the reviewer, then write.
+      // One locking read for the whole batch, always in id order (so two
+      // overlapping batches can't deadlock), and one write.
+      const ids = c.items.map((item) => item.id);
+      const rows = await tx<
+        { id: string; player_id: string; status: string; revision: number }[]
+      >`select id,player_id,status,revision from application
+        where id = any(${ids}) and tournament_id=${tournamentId} and deleted_at is null
+        order by id for update`;
+      const byId = new Map(rows.map((a) => [a.id, a]));
+      const retired = new Set(
+        c.status === "approved" && rows.length
+          ? (
+              await tx<{ id: string }[]>`select id from player
+                where id = any(${rows.map((a) => a.player_id)}) and deleted_at is not null`
+            ).map((p) => p.id)
+          : [],
+      );
       const changed: string[] = [];
       const seen = new Set<string>();
       let newlyApproved = 0;
       for (const item of c.items) {
-        const [a] =
-          await tx`select * from application where id=${item.id} and tournament_id=${tournamentId} and deleted_at is null for update`;
-        // A repeated entry would have failed its revision check on the old
-        // one-pass loop; it still does.
+        const a = byId.get(item.id);
+        // A repeated entry fails like a changed one, as it always has.
         if (!a || a.revision !== item.revision || seen.has(a.id))
           throw new HttpError(
             409,
             "A player changed meanwhile. Refresh and try again.",
           );
         if (c.status === "approved") {
-          const [retired] =
-            await tx`select 1 from player where id=${a.player_id} and deleted_at is not null`;
-          if (retired)
+          if (retired.has(a.player_id))
             throw new HttpError(409, "A removed player record can't be approved.");
           if (a.status !== "approved") newlyApproved++;
         }
@@ -922,8 +950,8 @@ export async function run(user: Who, c: Command) {
       // The fixture generator's ceiling, checked before anything is written.
       await requireEntrantRoom(tx, tournamentId!, newlyApproved);
       recheckRegistrationReviewer(user);
-      for (const item of c.items)
-        await tx`update application set status=${c.status},verified_at=${c.status === "approved" ? new Date() : null},revision=revision+1 where id=${item.id}`;
+      await tx`update application set status=${c.status},verified_at=${c.status === "approved" ? new Date() : null},revision=revision+1
+        where id = any(${ids})`;
       affected = await names(changed);
       summary = {
         approved: "Approved",
@@ -977,8 +1005,16 @@ export async function run(user: Who, c: Command) {
       } catch (error) {
         throw new HttpError(409, (error as Error).message);
       }
-      for (const f of fixtures)
-        await tx`insert into fixture(tournament_id,stage,round,slot,home,away) values(${tournamentId},'league',${f.round},${Number(f.id.split("-").at(-1))},${f.home},${f.away})`;
+      await insertFixtures(
+        tx,
+        tournamentId!,
+        fixtures.map((f) => ({
+          round: f.round,
+          slot: Number(f.id.split("-").at(-1)),
+          home: f.home,
+          away: f.away,
+        })),
+      );
       await tx`update tournament set status='league',revision=revision+1 where id=${tournamentId}`;
       summary = `Generated ${fixtures.length} league fixtures${c.shuffle ? " (random draw)" : ""}`;
       after = {
@@ -1198,8 +1234,7 @@ export async function run(user: Who, c: Command) {
         })),
         T.legs,
       );
-      for (const f of added)
-        await tx`insert into fixture(tournament_id,stage,round,slot,home,away) values(${tournamentId},'league',${f.round},${f.slot},${f.home},${f.away})`;
+      await insertFixtures(tx, tournamentId!, added);
       affected = p.name;
       summary = `Added player mid-league (${added.length} new fixtures)`;
       after = { player: p.id, fixtures: added.length, reason: c.reason };
@@ -1451,6 +1486,32 @@ export async function run(user: Who, c: Command) {
   });
 }
 
+/**
+ * Rows per INSERT when writing fixtures: 6 parameters each, so 500 rows use
+ * 3,000 of PostgreSQL's 65,535 bind parameters. A 128-player double round
+ * robin (16,256 fixtures) is 33 statements instead of 16,256.
+ */
+export const FIXTURE_INSERT_CHUNK = 500;
+
+/** League fixtures in the given order, as multi-row inserts inside the caller's transaction. */
+export async function insertFixtures(
+  tx: TransactionSql,
+  tournamentId: string,
+  rows: { round: number; slot: number; home: string | null; away: string | null }[],
+) {
+  for (let i = 0; i < rows.length; i += FIXTURE_INSERT_CHUNK) {
+    const chunk = rows.slice(i, i + FIXTURE_INSERT_CHUNK).map((f) => ({
+      tournament_id: tournamentId,
+      stage: "league",
+      round: f.round,
+      slot: f.slot,
+      home: f.home,
+      away: f.away,
+    }));
+    await tx`insert into fixture ${tx(chunk, "tournament_id", "stage", "round", "slot", "home", "away")}`;
+  }
+}
+
 async function log(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   tx: any,
@@ -1511,7 +1572,8 @@ export async function savePhoto(request: Request) {
   const data = Buffer.concat(chunks);
   const type = imageType(data);
   if (!type) throw new HttpError(415, "Use a JPEG, PNG or WebP photo.");
-  return db().begin(async (tx) => {
+  const saved = await db().begin(async (tx) => {
+    await boundTransaction(tx);
     const [row] =
       await tx`select status from tournament where id=${t.data} and deleted_at is null`;
     if (!row) throw new HttpError(404, "Tournament not found.");
@@ -1530,6 +1592,9 @@ export async function savePhoto(request: Request) {
     );
     return { ok: true };
   });
+  // The new photo's version reaches the Champions pages at once.
+  invalidatePublicData();
+  return saved;
 }
 
 export async function readPhoto(tournament: string) {

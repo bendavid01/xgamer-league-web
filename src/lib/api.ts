@@ -55,8 +55,9 @@ export function databaseConflict(
         CONFLICT_MESSAGES[e.constraint_name]) ||
         "This conflicts with an existing record. Nothing was saved. Refresh and try again.",
     );
-  // Deadlock: PostgreSQL rolled this transaction back.
-  if (e.code === "40P01")
+  // Deadlock, or a row lock not granted within lock_timeout (tx-limits.ts):
+  // PostgreSQL rolled this transaction back.
+  if (e.code === "40P01" || e.code === "55P03")
     return new HttpError(
       409,
       "Someone else changed this at the same time. Nothing was saved. Refresh and try again.",

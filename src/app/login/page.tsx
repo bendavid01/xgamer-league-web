@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import LoginPortal, { MemberPreview } from "@/components/player/LoginPortal";
-import s from "@/components/player/player.module.css";
+import s from "@/components/player/login.module.css";
 import { playerAuthConfigured, playerFromCookie } from "@/lib/player-account";
 import { SESSION_COOKIE } from "@/lib/player-auth";
 

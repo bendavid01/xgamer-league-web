@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { TransactionSql } from "postgres";
 import { db } from "./db";
+import { boundTransaction } from "./tx-limits";
 import { fingerprint } from "./private-data";
 import { HttpError } from "./api";
 
@@ -125,6 +126,7 @@ export async function register(
   await checkRegistrationLimit(ip);
   const tier = input.tier ?? "registered";
   return db().begin(async (tx) => {
+    await boundTransaction(tx);
     const tournament = await lockOpenRegistration(tx, input.tournament);
     // Intake records a claim without revealing whether the number is on file.
     const proof = newPlayerContactProof(tournament, phone);
@@ -169,18 +171,18 @@ export type OpenTournament = {
   description: string | null;
 };
 
-/** Tournaments accepting registrations right now (only when private storage is configured). */
+/**
+ * Tournaments accepting registrations right now. [] when registration isn't
+ * configured (genuinely closed). A database error is thrown, never turned
+ * into "closed": the pages show "temporarily unavailable" instead.
+ */
 export async function openTournaments(): Promise<OpenTournament[]> {
   if (!registrationConfigured()) return [];
-  try {
-    return await db()<
-      OpenTournament[]
-    >`select id,name,competition,season,format,knockout,qualifiers,legs,to_char(starts_on,'YYYY-MM-DD') as starts_on,
-        registration_closes::text as registration_closes,entry_fee,prize,description
-      from tournament where status='open' and published and deleted_at is null order by created_at desc`;
-  } catch {
-    return [];
-  }
+  return db()<
+    OpenTournament[]
+  >`select id,name,competition,season,format,knockout,qualifiers,legs,to_char(starts_on,'YYYY-MM-DD') as starts_on,
+      registration_closes::text as registration_closes,entry_fee,prize,description
+    from tournament where status='open' and published and deleted_at is null order by created_at desc`;
 }
 
 export function registrationConfigured(

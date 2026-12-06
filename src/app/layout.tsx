@@ -13,7 +13,6 @@ import {
 } from "next/font/google";
 import Brand from "@/components/Brand";
 import { communityLinks } from "@/lib/community";
-import { getLiveStatus, liveNow } from "@/lib/live";
 const bodyFont = Space_Grotesk({
   subsets: ["latin"],
   variable: "--font-body",
@@ -47,13 +46,13 @@ export const metadata: Metadata = {
     images: [{ url: "/images/og-xgamer.jpg", width: 1200, height: 630 }],
   },
 };
-export default async function RootLayout({
+export default function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  // Shared live status: the badge shows only when a channel is confirmed live.
-  const live = liveNow(await getLiveStatus().catch(() => []));
+  // The live badge is read in the browser (Navbar → /api/live): the layout
+  // never waits on Twitch, Kick or YouTube, so pages keep their own caching.
   return (
     <html
       lang="en"
@@ -69,7 +68,7 @@ export default async function RootLayout({
           Skip to content
         </a>
         <div className="min-h-screen flex flex-col">
-          <Navbar livePlatforms={live.map((c) => c.name)} />
+          <Navbar />
           <main id="content" className="flex-grow">
             <RouteMotion>{children}</RouteMotion>
           </main>

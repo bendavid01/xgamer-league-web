@@ -502,7 +502,7 @@ test(
       podium.map((p) => p.player_id),
       order.slice(0, 3),
     );
-    const champs = await getChampions();
+    const champs = (await getChampions())!;
     const c = champs.find((x) => x.id === s1.id)!;
     assert.equal(c.places[0].name, "P40");
     assert.equal(c.label, "Pro League · Season 1");
@@ -1499,7 +1499,7 @@ test(
     const publicHistory = async () => ({
       tournament: await getTournament(tournament),
       championsDetail: await getChampionsTournament(tournament),
-      championsShelf: (await getChampions()).find(
+      championsShelf: (await getChampions())!.find(
         (item) => item.id === tournament,
       ),
       records: await getRecords(),

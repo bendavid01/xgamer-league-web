@@ -12,7 +12,6 @@ import RoundList, { type HubRound } from "@/components/hub/RoundList";
 import {
   getTournament,
   listTournaments,
-  played,
   STATUS_LABEL,
   type PublicFixture,
   type PublicTournament,
@@ -84,7 +83,8 @@ export default async function Tournaments({
     ? (params.tab as Tab)
     : defaultTab(chosen);
   const [loaded, stream] = await Promise.all([
-    getTournament(chosen.id),
+    // A database failure shows "temporarily unavailable" below (data null).
+    getTournament(chosen.id).catch(() => null),
     tab === "live" ? getLiveStatus() : Promise.resolve(null),
   ]);
   // Public keys only from here on: no player or fixture UUID reaches the page (F6).
@@ -239,12 +239,19 @@ export default async function Tournaments({
             !data.podium[0] && <KnockoutNote />
           ) : (
             <LeaderboardClient
-              teams={players.map((p) => ({
-                id: p.id,
-                name: p.name,
+              // The server's table, trimmed to what is shown: no match list
+              // is sent to the browser and nothing is recalculated there.
+              standings={data.standings.map((r) => ({
+                id: r.id,
+                name: r.name,
                 group: null,
+                played: r.played,
+                won: r.won,
+                drawn: r.drawn,
+                lost: r.lost,
+                gd: r.gd,
+                pts: r.pts,
               }))}
-              matches={played(fixtures)}
               links={Object.fromEntries(
                 players
                   .filter((p) => !p.isGuest)

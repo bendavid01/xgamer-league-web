@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { PageTitle } from "@/components/LeagueUI";
+import { PageTitle, Unavailable } from "@/components/LeagueUI";
 import RegistrationForm from "@/components/RegistrationForm";
 import { tournamentLabel } from "@/lib/labels";
 import { openTournaments, type OpenTournament } from "@/lib/registration";
@@ -57,7 +57,20 @@ export default async function Register({
 }: {
   searchParams: Promise<{ t?: string }>;
 }) {
-  const open = await openTournaments();
+  const found = await openTournaments().catch(() => null);
+  // The database failed: say so, never "no tournament is open".
+  if (!found)
+    return (
+      <div className="page-shell register-page">
+        <PageTitle
+          label="JOIN THE ARENA"
+          title="Earn your place."
+          description="An organizer verifies your registration before you join the tournament."
+        />
+        <Unavailable />
+      </div>
+    );
+  const open = found;
   const requested = (await searchParams).t;
   const chosen =
     open.length === 1 ? open[0] : open.find((t) => t.id === requested);

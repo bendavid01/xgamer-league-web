@@ -4,6 +4,7 @@ import { playerCode } from "./codes";
 import { tournamentLabel } from "./labels";
 import { teamDisplay, tournamentTeam, type TeamDisplay } from "./team-display";
 import { tournamentParticipants } from "./tournament-participants";
+import { publicCached } from "./public-cache";
 
 /**
  * All-time numbers for the Champions page, computed from real OM data only:
@@ -84,50 +85,102 @@ export type HallEntry = {
   leagueWinner: { code: string; name: string; team: string | null; isGuest: boolean } | null;
 };
 
+type TournamentRow = {
+  id: string;
+  name: string;
+  competition: string | null;
+  season: number | null;
+  status: string;
+  format?: string;
+  knockout?: boolean;
+  photo: number | null;
+};
+
+/** Published tournaments in career order (only completed ones, for the Hall of Fame). */
+function publishedTournaments(sql: ReturnType<typeof db>, completedOnly = false) {
+  return sql<TournamentRow[]>`
+    select t.id,t.name,t.competition,t.season,t.status,t.format,t.knockout,extract(epoch from p.updated_at)::int as photo
+    from tournament t left join tournament_photo p on p.tournament_id=t.id
+    where t.published and t.deleted_at is null ${completedOnly ? sql`and t.status='completed'` : sql``}
+    order by t.created_at, t.id`; // ties broken like profile.ts
+}
+
+function placements(sql: ReturnType<typeof db>, ids: string[]) {
+  return Promise.all([
+    sql<
+      { tournament_id: string; place: number; player_id: string }[]
+    >`select tournament_id,place,player_id from podium where tournament_id = any(${ids})`,
+    sql<
+      { tournament_id: string; player_id: string; rank: number }[]
+    >`select tournament_id,player_id,rank from qualification where tournament_id = any(${ids})`,
+  ]);
+}
+
+/**
+ * Raw loader for all-time records (throws on database errors). Admin reads
+ * such as Data health call this directly, so they always see live rows.
+ */
+export async function loadRecords() {
+  const sql = db();
+  const tournaments = await publishedTournaments(sql);
+  const ids = tournaments.map((t) => t.id);
+  if (!ids.length) return empty();
+  const [fixtures, [podium, qualified], entries] = await Promise.all([
+    sql<
+      {
+        tournament_id: string;
+        round: number;
+        slot: number;
+        home: string;
+        away: string;
+        home_score: number;
+        away_score: number;
+      }[]
+    >`select tournament_id,round,slot,home,away,home_score,away_score from fixture
+      where tournament_id = any(${ids}) and stage='league' and away is not null and home_score is not null`,
+    placements(sql, ids),
+    tournamentParticipants(sql, ids),
+  ]);
+  return compute(tournaments, entries, fixtures, podium, qualified);
+}
+const cachedRecords = publicCached(loadRecords, "records");
+
+/** All-time records for the public pages; null when unavailable. */
 export const getRecords = cache(async () => {
   if (!process.env.DATABASE_URL) return null;
   try {
-    const sql = db();
-    const tournaments = await sql<
-      {
-        id: string;
-        name: string;
-        competition: string | null;
-        season: number | null;
-        status: string;
-        format?: string;
-        knockout?: boolean;
-        photo: number | null;
-      }[]
-    >`select t.id,t.name,t.competition,t.season,t.status,t.format,t.knockout,extract(epoch from p.updated_at)::int as photo
-      from tournament t left join tournament_photo p on p.tournament_id=t.id
-      where t.published and t.deleted_at is null order by t.created_at, t.id`; // ties broken like profile.ts
-    const ids = tournaments.map((t) => t.id);
-    if (!ids.length) return empty();
-    const [fixtures, podium, qualified] = await Promise.all([
-      sql<
-        {
-          tournament_id: string;
-          round: number;
-          slot: number;
-          home: string;
-          away: string;
-          home_score: number;
-          away_score: number;
-        }[]
-      >`select tournament_id,round,slot,home,away,home_score,away_score from fixture
-        where tournament_id = any(${ids}) and stage='league' and away is not null and home_score is not null`,
-      sql<
-        { tournament_id: string; place: number; player_id: string }[]
-      >`select tournament_id,place,player_id from podium where tournament_id = any(${ids})`,
-      sql<
-        { tournament_id: string; player_id: string; rank: number }[]
-      >`select tournament_id,player_id,rank from qualification where tournament_id = any(${ids})`,
-    ]);
-    const entries = await tournamentParticipants(sql, ids);
-    return compute(tournaments, entries, fixtures, podium, qualified);
+    return await cachedRecords();
   } catch {
     console.error("Records unavailable");
+    return null;
+  }
+});
+
+/**
+ * Raw loader for the Hall of Fame alone: completed tournaments, their final
+ * positions and League Winners, and only their participants. No fixtures and
+ * no career totals. The same calculation as getRecords().hall.
+ */
+export async function loadHallOfFame() {
+  const sql = db();
+  const tournaments = await publishedTournaments(sql, true);
+  const ids = tournaments.map((t) => t.id);
+  if (!ids.length) return [] as HallEntry[];
+  const [[podium, qualified], entries] = await Promise.all([
+    placements(sql, ids),
+    tournamentParticipants(sql, ids),
+  ]);
+  return compute(tournaments, entries, [], podium, qualified).hall;
+}
+const cachedHallOfFame = publicCached(loadHallOfFame, "hall-of-fame");
+
+/** The /champions landing's Hall of Fame; null when unavailable. */
+export const getHallOfFame = cache(async () => {
+  if (!process.env.DATABASE_URL) return null;
+  try {
+    return await cachedHallOfFame();
+  } catch {
+    console.error("Hall of Fame unavailable");
     return null;
   }
 });
@@ -228,6 +281,39 @@ export function compute(
   );
 
   const isGuest = (id: string) => !!people.get(id)?.guest;
+  // One pass over the data, indexed by player and tournament, so the cost
+  // grows with players + matches rather than players × matches.
+  const gamesOf = new Map<string, typeof games>();
+  for (const g of games)
+    for (const id of g.home === g.away ? [g.home] : [g.home, g.away]) {
+      const list = gamesOf.get(id);
+      if (list) list.push(g);
+      else gamesOf.set(id, [g]);
+    }
+  const count = <T,>(rows: T[], key: (r: T) => string) => {
+    const n = new Map<string, number>();
+    for (const r of rows) n.set(key(r), (n.get(key(r)) ?? 0) + 1);
+    return n;
+  };
+  const placeCount = (place: number) =>
+    count(
+      podium.filter((x) => x.place === place),
+      (x) => x.player_id,
+    );
+  const [titlesOf, runnerUpsOf, thirdsOf] = [1, 2, 3].map(placeCount);
+  const knockoutsOf = count(qualified, (q) => q.player_id);
+  const leagueWinsOf = count(leagueWinners, (q) => q.player_id);
+  // Tournament → place → player (the first row wins, as a find() would).
+  const podiumAt = new Map<string, Map<number, string>>();
+  for (const p of podium) {
+    const places = podiumAt.get(p.tournament_id) ?? new Map<number, string>();
+    if (!places.has(p.place)) places.set(p.place, p.player_id);
+    podiumAt.set(p.tournament_id, places);
+  }
+  const leagueWinnerAt = new Map<string, string>();
+  for (const q of leagueWinners)
+    if (!leagueWinnerAt.has(q.tournament_id))
+      leagueWinnerAt.set(q.tournament_id, q.player_id);
   // All-time boards are for XG players. A guest's matches still count for their
   // registered opponents, exactly as in the tournament table.
   const registered = [...people].filter(([, p]) => !p.guest);
@@ -243,8 +329,7 @@ export function compute(
       bestWin = 0,
       bestUnbeaten = 0;
     const results: ("W" | "D" | "L")[] = [];
-    for (const g of games) {
-      if (g.home !== id && g.away !== id) continue;
+    for (const g of gamesOf.get(id) ?? []) {
       const mine = g.home === id ? g.home_score : g.away_score;
       const theirs = g.home === id ? g.away_score : g.home_score;
       gf += mine;
@@ -260,12 +345,11 @@ export function compute(
       bestWin = Math.max(bestWin, win);
       bestUnbeaten = Math.max(bestUnbeaten, unbeaten);
     }
-    const mine = podium.filter((x) => x.player_id === id);
-    const titles = mine.filter((x) => x.place === 1).length;
-    const runnerUps = mine.filter((x) => x.place === 2).length;
-    const thirds = mine.filter((x) => x.place === 3).length;
-    const knockouts = qualified.filter((q) => q.player_id === id).length;
-    const leagueWins = leagueWinners.filter((q) => q.player_id === id).length;
+    const titles = titlesOf.get(id) ?? 0;
+    const runnerUps = runnerUpsOf.get(id) ?? 0;
+    const thirds = thirdsOf.get(id) ?? 0;
+    const knockouts = knockoutsOf.get(id) ?? 0;
+    const leagueWins = leagueWinsOf.get(id) ?? 0;
     const played = won + drawn + lost;
     const form = results.slice(-5);
     return {
@@ -349,9 +433,7 @@ export function compute(
 
   const hall: HallEntry[] = tournaments
     .filter(
-      (t) =>
-        t.status === "completed" &&
-        podium.some((p) => p.tournament_id === t.id && p.place === 1),
+      (t) => t.status === "completed" && !!podiumAt.get(t.id)?.has(1),
     )
     .reverse()
     .map((t) => ({
@@ -364,7 +446,7 @@ export function compute(
       season: t.season,
       photo: t.photo,
       leagueWinner: (() => {
-        const id = leagueWinners.find((q) => q.tournament_id === t.id)?.player_id;
+        const id = leagueWinnerAt.get(t.id);
         const p = id ? people.get(id) : null;
         return p
           ? {
@@ -376,9 +458,7 @@ export function compute(
           : null;
       })(),
       places: [1, 2, 3].map((n) => {
-        const id = podium.find(
-          (p) => p.tournament_id === t.id && p.place === n,
-        )?.player_id;
+        const id = podiumAt.get(t.id)?.get(n);
         const p = id ? people.get(id) : null;
         // "entry" mode: the team they used in THAT tournament, never their
         // current one ("Not recorded" when unknown). "current" mode: as before 007.

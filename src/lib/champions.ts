@@ -264,7 +264,11 @@ export function participantStatus(
   return "Participating";
 }
 
-/** Everything the /champions/<tournament> page needs. Public fields only. */
+/**
+ * Everything the /champions/<tournament> page needs. Public fields only.
+ * null when the tournament does not exist; throws DataUnavailableError when
+ * the database fails (the page shows "unavailable", not a 404).
+ */
 export const getChampionsTournament = cache(async (id: string) => {
   const loaded = await getTournament(id);
   if (!loaded) return null;

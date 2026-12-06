@@ -5,6 +5,7 @@ import { playerCode } from "./codes";
 import { tournamentLabel } from "./labels";
 import { tournamentTeam } from "./team-display";
 import { tournamentParticipants } from "./tournament-participants";
+import { publicCached } from "./public-cache";
 
 /**
  * Public view of OM tournaments. Explicit columns only — never phone numbers,
@@ -50,28 +51,51 @@ async function rows(where: "all" | string) {
   return list.map((t) => ({ ...t, label: tournamentLabel(t) }));
 }
 
-/** Live first, then upcoming, then past — the order of the public selector. */
+/**
+ * The database could not answer (connection or query error). Distinct from
+ * "not found": pages show "temporarily unavailable", never a 404 or an empty
+ * list that reads as "nothing here".
+ */
+export class DataUnavailableError extends Error {
+  constructor(what: string) {
+    super(`${what} unavailable`);
+    this.name = "DataUnavailableError";
+  }
+}
+
+type TournamentList = {
+  live: PublicTournament[];
+  upcoming: PublicTournament[];
+  past: PublicTournament[];
+};
+
+/** Raw loader (throws on database errors); callable directly in tests. */
+export async function loadTournamentList(): Promise<TournamentList> {
+  const all = await rows("all");
+  return {
+    // Matches being played first, then registration.
+    live: all
+      .filter((t) => LIVE.includes(t.status))
+      .sort((a, b) => LIVE.indexOf(b.status) - LIVE.indexOf(a.status)),
+    upcoming: all
+      .filter((t) => t.status === "draft")
+      .sort((a, b) =>
+        (a.starts_on ?? "9999").localeCompare(b.starts_on ?? "9999"),
+      ),
+    past: all.filter((t) => t.status === "completed"),
+  };
+}
+const cachedTournamentList = publicCached(loadTournamentList, "tournament-list");
+
+/**
+ * Live first, then upcoming, then past — the order of the public selector.
+ * null means unavailable (no storage configured, or the database failed).
+ */
 export const listTournaments = cache(
-  async (): Promise<{
-    live: PublicTournament[];
-    upcoming: PublicTournament[];
-    past: PublicTournament[];
-  } | null> => {
+  async (): Promise<TournamentList | null> => {
     if (!process.env.DATABASE_URL) return null;
     try {
-      const all = await rows("all");
-      return {
-        // Matches being played first, then registration.
-        live: all
-          .filter((t) => LIVE.includes(t.status))
-          .sort((a, b) => LIVE.indexOf(b.status) - LIVE.indexOf(a.status)),
-        upcoming: all
-          .filter((t) => t.status === "draft")
-          .sort((a, b) =>
-            (a.starts_on ?? "9999").localeCompare(b.starts_on ?? "9999"),
-          ),
-        past: all.filter((t) => t.status === "completed"),
-      };
+      return await cachedTournamentList();
     } catch {
       console.error("Tournament list unavailable");
       return null;
@@ -105,66 +129,82 @@ export type PublicFixture = {
   away_score: number | null;
 };
 
+/**
+ * Raw loader: one published tournament, or null when there is none with this
+ * id. Throws on database errors (never cached, never reported as "not found").
+ */
+export async function loadTournament(id: string) {
+  const sql = db();
+  const [tournament] = await rows(id);
+  if (!tournament) return null;
+  const [fixtures, qualifiedRows, podiumRows, matchups, entrants, updates] =
+    await Promise.all([
+      sql<
+        PublicFixture[]
+      >`select id,round,slot,home,away,home_score,away_score from fixture where tournament_id=${id} and stage='league' and away is not null order by round,slot,id`,
+      sql<
+        { player_id: string }[]
+      >`select player_id from qualification where tournament_id=${id} order by rank`,
+      sql<
+        { place: number; player_id: string }[]
+      >`select po.place,po.player_id from podium po join tournament t on t.id=po.tournament_id
+        where po.tournament_id=${id} and t.status='completed'`, // official only once completed (C5)
+      // Only what a main admin approved: a coordinator's proposal stays hidden,
+      // and a removal request keeps the matchup visible until it is approved.
+      sql<PublicMatchup[]>`select id,stage_label as stage,player1_id as player1,player2_id as player2
+        from knockout_matchups where tournament_id=${id} and approval_status in ('published','pending_delete')
+        order by sort_order,created_at`,
+      tournamentParticipants(sql, [id]),
+      sql<
+        { id: string; title: string; message: string; created_at: string }[]
+      >`select id,title,message,created_at::text as created_at from announcement
+        where tournament_id=${id} and published and deleted_at is null order by created_at desc limit 50`,
+    ]);
+  const qualified = qualifiedRows.map((q) => q.player_id);
+  const podium = [1, 2, 3].map(
+    (n) => podiumRows.find((r) => r.place === n)?.player_id ?? null,
+  );
+  // League + Knockout: the league stage's #1 is the League Winner (rank 1 of
+  // the confirmed Top N). Shown from the knockout on; a separate honour from
+  // the cup podium, and counted in careers only once completed.
+  const leagueWinner =
+    tournament.format === "league" && tournament.knockout
+      ? (qualified[0] ?? null)
+      : null;
+  const players: PublicPlayer[] = entrants.map(
+    ({ id, name, no, team, entry_team, guest }) => ({
+      id,
+      name,
+      code: playerCode(no),
+      team: tournamentTeam(team, entry_team),
+      isGuest: guest,
+    }),
+  );
+  return {
+    tournament,
+    updates: [...updates],
+    players,
+    fixtures: [...fixtures],
+    qualified,
+    podium,
+    leagueWinner,
+    matchups: [...matchups],
+    standings: standings(players, played(fixtures)),
+  };
+}
+const cachedTournament = publicCached(loadTournament, "tournament");
+
+/**
+ * One published tournament for the public pages: null when it does not exist
+ * (or storage is not configured); DataUnavailableError when the database fails.
+ */
 export const getTournament = cache(async (id: string) => {
   if (!process.env.DATABASE_URL) return null;
   try {
-    const sql = db();
-    const [tournament] = await rows(id);
-    if (!tournament) return null;
-    const fixtures = await sql<
-      PublicFixture[]
-    >`select id,round,slot,home,away,home_score,away_score from fixture where tournament_id=${id} and stage='league' and away is not null order by round,slot,id`;
-    const qualified = (
-      await sql<
-        { player_id: string }[]
-      >`select player_id from qualification where tournament_id=${id} order by rank`
-    ).map((q) => q.player_id);
-    const podiumRows = await sql<
-      { place: number; player_id: string }[]
-    >`select po.place,po.player_id from podium po join tournament t on t.id=po.tournament_id
-      where po.tournament_id=${id} and t.status='completed'`; // official only once completed (C5)
-    const podium = [1, 2, 3].map(
-      (n) => podiumRows.find((r) => r.place === n)?.player_id ?? null,
-    );
-    // Only what a main admin approved: a coordinator's proposal stays hidden,
-    // and a removal request keeps the matchup visible until it is approved.
-    const matchups = await sql<PublicMatchup[]>`select id,stage_label as stage,player1_id as player1,player2_id as player2
-      from knockout_matchups where tournament_id=${id} and approval_status in ('published','pending_delete')
-      order by sort_order,created_at`;
-    // League + Knockout: the league stage's #1 is the League Winner (rank 1 of
-    // the confirmed Top N). Shown from the knockout on; a separate honour from
-    // the cup podium, and counted in careers only once completed.
-    const leagueWinner =
-      tournament.format === "league" && tournament.knockout
-        ? (qualified[0] ?? null)
-        : null;
-    const players: PublicPlayer[] = (await tournamentParticipants(sql, [id])).map(
-      ({ id, name, no, team, entry_team, guest }) => ({
-        id,
-        name,
-        code: playerCode(no),
-        team: tournamentTeam(team, entry_team),
-        isGuest: guest,
-      }),
-    );
-    const updates = await sql<
-      { id: string; title: string; message: string; created_at: string }[]
-    >`select id,title,message,created_at::text as created_at from announcement
-      where tournament_id=${id} and published and deleted_at is null order by created_at desc limit 50`;
-    return {
-      tournament,
-      updates,
-      players,
-      fixtures,
-      qualified,
-      podium,
-      leagueWinner,
-      matchups,
-      standings: standings(players, played(fixtures)),
-    };
+    return await cachedTournament(id);
   } catch {
     console.error("Tournament data unavailable");
-    return null;
+    throw new DataUnavailableError("Tournament data");
   }
 });
 
@@ -178,10 +218,8 @@ export const played = (fixtures: PublicFixture[]): Result[] =>
       awayScore: f.away_score!,
     }));
 
-/** Champions shelf: every finished, published tournament with a recorded winner. */
-export const getChampions = cache(async () => {
-  if (!process.env.DATABASE_URL) return [];
-  try {
+/** Raw loader for the champions shelf (throws on database errors). */
+export async function loadChampions() {
     const list = await db()<
       (Omit<
         PublicTournament,
@@ -248,8 +286,20 @@ export const getChampions = cache(async () => {
       out.set(r.id, entry);
     }
     return [...out.values()].filter((e) => e.places.some((p) => p.place === 1));
+}
+const cachedChampions = publicCached(loadChampions, "champions-shelf");
+
+/**
+ * Champions shelf: every finished, published tournament with a recorded
+ * winner. [] without storage; null when the database fails (the homepage then
+ * leaves the shelf out rather than implying there are no champions).
+ */
+export const getChampions = cache(async () => {
+  if (!process.env.DATABASE_URL) return [];
+  try {
+    return await cachedChampions();
   } catch {
     console.error("Champions unavailable");
-    return [];
+    return null;
   }
 });

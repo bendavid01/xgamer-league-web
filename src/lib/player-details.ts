@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { db } from "./db";
+import { invalidatePublicData } from "./public-cache";
 import { canReviewRegistration } from "./registration-review";
 import { actor, HttpError } from "./api";
 import { allowed, type Actor, type Operation } from "./access";
@@ -166,9 +167,12 @@ export async function runEdit(user: Who, c: EditCommand) {
         : "This operation is not assigned to you.",
     );
   try {
-    return await db().begin("isolation level read committed", (tx) =>
+    const out = await db().begin("isolation level read committed", (tx) =>
       apply(tx, user, c),
     );
+    // Names and teams show on public pages: expire the cached copies now.
+    invalidatePublicData();
+    return out;
   } catch (error) {
     // Two players can't share an eFootball ID (unique index): a race ends here.
     if ((error as { code?: string }).code === "23505")

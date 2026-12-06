@@ -15,6 +15,8 @@ import {
   lockPlayerName,
 } from "./contact-lock";
 import { db } from "./db";
+import { invalidatePublicData } from "./public-cache";
+import { boundTransaction } from "./tx-limits";
 import { nicknameTaken } from "./player-nickname";
 import { encrypt, fingerprint } from "./private-data";
 import { newPlayerContactProof, registrationInput } from "./registration";
@@ -267,7 +269,8 @@ export async function executeNewPlayerRegistration(
   const t = c.tournament;
   const organizer = await resolve("players", t);
   requireRegistrationReviewer(organizer);
-  return db().begin(async (tx) => {
+  const out = await db().begin(async (tx) => {
+    await boundTransaction(tx);
     await lockRegistrationReviewTournament(
       tx,
       t,
@@ -449,4 +452,7 @@ export async function executeNewPlayerRegistration(
       nickname,
     };
   });
+  // Rosters are public: expire the cached copies once this has committed.
+  invalidatePublicData();
+  return out;
 }
