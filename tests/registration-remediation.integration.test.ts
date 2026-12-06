@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import postgres from "postgres";
 import { testDatabaseUrl } from "./helpers/test-database";
+import { offlineArchive } from "./helpers/offline-archive";
 
 const base = testDatabaseUrl();
 const skip = !base && "TEST_DATABASE_URL not set";
@@ -667,7 +668,7 @@ test(
   async () => {
     const { healthReport } = await import("../src/lib/health");
     const section = async () =>
-      (await healthReport()).find((s) => s.title === "Registration review")!;
+      (await healthReport(offlineArchive)).find((s) => s.title === "Registration review")!;
     const [old] = await sql<{ id: string }[]>`
       select id from application where tournament_id=${PAST} and player_id=${victim.id}`;
     // An approval written by 8ecf5d2, before the number on file was compared.

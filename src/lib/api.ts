@@ -1,6 +1,7 @@
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { adminIds, allowed, type Actor, type Operation } from "@/lib/access";
+import { MAX_BODY_BYTES } from "@/lib/limits";
 export class HttpError extends Error {
   constructor(
     public status: number,
@@ -112,7 +113,7 @@ export async function body(request: Request) {
     const { value, done } = await reader.read();
     if (done) break;
     bytes += value.length;
-    if (bytes > 8192) {
+    if (bytes > MAX_BODY_BYTES) {
       await reader.cancel();
       throw new HttpError(413, "Request too large.");
     }

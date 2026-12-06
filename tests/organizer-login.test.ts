@@ -300,17 +300,23 @@ test("OL-4: /admin's gate: signed out, explicitly not authorized, not set up, or
     await organizerGate(signedIn, refuse(401, "Sign in with Discord."), env),
     { state: "signed-out" },
   );
-  // A database failure opens the workspace, which shows the service message.
-  assert.deepEqual(
-    await organizerGate(
-      signedIn,
-      async () => {
-        throw new Error("connect ECONNREFUSED");
-      },
-      env,
-    ),
-    { state: "open" },
-  );
+  // A failed access check (database down, unexpected error) fails closed (I4):
+  // the workspace never opens without a decision.
+  for (const failure of [
+    new Error("connect ECONNREFUSED"),
+    new HttpError(503, "Private storage is unavailable."),
+    new HttpError(500, "Unexpected."),
+  ])
+    assert.deepEqual(
+      await organizerGate(
+        signedIn,
+        async () => {
+          throw failure;
+        },
+        env,
+      ),
+      { state: "unavailable" },
+    );
   // Not set up: no admin list, no Auth.js secret, or (signed out) no Discord app.
   for (const broken of [
     { ...env, MAIN_ADMIN_DISCORD_IDS: "" },

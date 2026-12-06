@@ -6,6 +6,7 @@ import { formatChoice, tournamentLabel } from "./labels";
 import { leaderboards, type Records } from "./records";
 import { careerTeam } from "./team-display";
 import { participantIds, tournamentParticipants } from "./tournament-participants";
+import { matchKeys } from "./public-view";
 
 export {
   bestFinish,
@@ -180,15 +181,18 @@ export const getProfile = cache(async (code: string) => {
     };
   });
 
-  const mine = fixtures
+  const own = fixtures
     .filter((f) => f.home === player.id || f.away === player.id)
     .sort(
       (a, b) =>
         order.get(a.tournament_id)! - order.get(b.tournament_id)! ||
         a.round - b.round ||
         a.slot - b.slot,
-    )
-    .map((f): CareerMatch => {
+    );
+  // Public keys (F6): these matches reach the public dossier and the hub.
+  const keys = matchKeys(own);
+  const mine = own
+    .map((f, i): CareerMatch => {
       const home = f.home === player.id;
       const gf = home ? f.home_score : f.away_score,
         ga = home ? f.away_score : f.home_score;
@@ -198,7 +202,7 @@ export const getProfile = cache(async (code: string) => {
         isGuest: false,
       };
       return {
-        id: f.id,
+        id: keys[i],
         tournament: f.tournament_id,
         tournamentLabel: labels.get(f.tournament_id)!,
         round: f.round,

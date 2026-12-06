@@ -4,6 +4,7 @@ import { z } from "zod";
 import { adminIds, type Actor } from "./access";
 import { HttpError } from "./api";
 import { auditNote } from "./audit-text";
+import { MAX_ENTRANTS } from "./limits";
 
 export const registrationReviewReason = auditNote(10, 300);
 export const registrationVerification = {
@@ -49,6 +50,29 @@ export async function lockRegistrationReviewTournament(
     if (fixture || !["draft", "open", "locked"].includes(cup.status))
       throw new HttpError(409, "Players are locked once fixtures exist.");
   }
+}
+
+/**
+ * The fixture generator's ceiling (MAX_ENTRANTS), enforced when entries are
+ * approved, so a tournament never holds more approved players than it can
+ * schedule. Every approval path calls this with the tournament row locked, so
+ * concurrent approvals count each other.
+ */
+export async function requireEntrantRoom(
+  tx: TransactionSql,
+  tournament: string,
+  adding: number,
+) {
+  if (adding <= 0) return;
+  const [row] = await tx<{ n: number }[]>`
+    select count(*)::int as n from application a join player p on p.id=a.player_id
+    where a.tournament_id=${tournament} and a.status='approved'
+      and a.deleted_at is null and p.deleted_at is null`;
+  if (row.n + adding > MAX_ENTRANTS)
+    throw new HttpError(
+      409,
+      `A tournament can have at most ${MAX_ENTRANTS} approved players (${row.n} approved now). Approve fewer players.`,
+    );
 }
 
 // Both request tables constrain proofs to a 64-character hex digest.

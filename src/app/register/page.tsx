@@ -129,8 +129,9 @@ export default async function Register({
                 <strong>Get approved</strong>
                 <span>
                   Share your application reference privately with an organizer
-                  on Discord. Approved Registered players automatically unlock
-                  their permanent XG ID and Player Hub login.
+                  on Discord. Approved Registered players get their permanent
+                  XG ID, then a one-time claim code on their verified WhatsApp
+                  to set up their Player Hub login.
                 </span>
               </li>
               <li>

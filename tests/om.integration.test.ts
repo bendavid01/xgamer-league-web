@@ -9,6 +9,8 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { testDatabaseUrl } from "./helpers/test-database";
+import { offlineArchive } from "./helpers/offline-archive";
+import { UUID_PATTERN } from "../src/lib/public-view";
 import { approveNewPlayer } from "./helpers/approve-new-player";
 
 // WHY: this test wipes its database. Refuse anything that is not a local server.
@@ -651,7 +653,7 @@ test(
     // Data health: read-only report, no private data.
     const { healthReport } = await import("../src/lib/health");
     const before = await sql`select count(*)::int n from audit_event`;
-    const report = JSON.stringify(await healthReport());
+    const report = JSON.stringify(await healthReport(offlineArchive));
     assert.match(report, /Permanent player IDs/);
     assert(!report.includes("+91"), "no phone numbers in the health report");
     assert.deepEqual(
@@ -665,7 +667,10 @@ test(
     );
     const champ = (await getChampionsTournament(s1.id))!;
     assert.equal(champ.official, true);
-    assert.equal(champ.status[order[0]], "Champion");
+    const champCode = `XG-${String((await sql`select public_no from player where id=${order[0]}`)[0].public_no).padStart(4, "0")}`;
+    assert.equal(champ.status[champCode], "Champion");
+    // F6: the Champions page data carries public keys only, never a UUID.
+    assert.doesNotMatch(JSON.stringify(champ), UUID_PATTERN);
     const live = (await getChampionsTournament(s2.id))!;
     assert.equal(
       live.official,
@@ -1506,7 +1511,7 @@ test(
       assert.equal(before.tournament?.fixtures.length, 3);
       assert.equal(before.championsDetail?.records.matches, 2);
       assert.equal(
-        before.championsDetail?.records.lines[retired.playerId].gf,
+        before.championsDetail?.records.lines[retired.code].gf,
         3,
       );
       assert.equal(before.championsShelf?.places[0]?.team, "Team 91");
@@ -1583,7 +1588,7 @@ test(
     const logs: string[] = [];
     const before = await readLedger(sql);
     const check = async () =>
-      (await healthReport()).find((s) => s.title === "Database migrations")!
+      (await healthReport(offlineArchive)).find((s) => s.title === "Database migrations")!
         .checks[0];
 
     await assert.rejects(
@@ -1838,7 +1843,7 @@ test(
       titles: 1,
       leagueWins: 1,
       hall: "P83",
-      champions: p83,
+      champions: code83,
     });
     const done = (await getTournament(t))!;
     assert.deepEqual(done.podium, [p83, p84, p85]);
@@ -1906,7 +1911,7 @@ test(
     await cmd({ action: "complete", tournament: short });
     await sql`delete from podium where tournament_id=${short} and place=3`;
     const { healthReport } = await import("../src/lib/health");
-    const checks = (await healthReport()).flatMap((s) => s.checks);
+    const checks = (await healthReport(offlineArchive)).flatMap((s) => s.checks);
     const items = (title: string) =>
       checks.find((c) => c.title === title)?.items ?? [];
     assert(!items(PENDING_CHECK).includes("Draft Podium Cup"));

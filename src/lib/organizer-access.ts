@@ -38,7 +38,9 @@ export type OrganizerGate =
   /** No Discord session: offer Discord sign-in. */
   | { state: "signed-out" }
   /** A Discord session that isn't a main admin or an active coordinator. */
-  | { state: "not-authorized"; name: string | null; discordId: string };
+  | { state: "not-authorized"; name: string | null; discordId: string }
+  /** The access check itself failed (database or service error): fail closed. */
+  | { state: "unavailable" };
 
 type Session = {
   user?: { id?: string | null; name?: string | null };
@@ -73,8 +75,10 @@ export async function organizerGate(
         name: current?.user?.name ?? null,
         discordId: id,
       };
-    // Anything else (the database is unreachable, say): open the workspace,
-    // which shows the service message and lets the organizer retry.
-    return { state: "open" };
+    // Anything else (the database is unreachable, say): the access decision
+    // could not be made, so the Organizer Manager shell stays closed (I4).
+    // The page shows a "temporarily unavailable" screen with a retry.
+    console.error("Organizer access check unavailable");
+    return { state: "unavailable" };
   }
 }

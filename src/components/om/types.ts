@@ -39,8 +39,6 @@ export type Home = {
   /** Pending registration reviews across live tournaments (main admins only). */
   playerApprovals?: {
     registered: number;
-    /** Registered applicants who set a password: approval activates their login. */
-    accounts: number;
     guests: number;
     returning: number;
   } | null;

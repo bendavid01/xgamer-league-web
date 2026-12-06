@@ -342,7 +342,6 @@ test(
     assert.deepEqual(
       Object.keys(request).sort(),
       [
-        "accountReady",
         "createdAt",
         "moreMatches",
         "name",
@@ -353,7 +352,6 @@ test(
         "tier",
       ],
     );
-    assert.equal(request.accountReady, false);
     assert.equal(request.nickname, null);
     assert.equal(request.tier, "registered");
     assert.ok(!JSON.stringify(queue).includes(String(payload(13).phone)));

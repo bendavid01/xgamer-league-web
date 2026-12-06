@@ -197,15 +197,21 @@ test("registration tiers: registered needs a password and nickname, guests never
   };
   const ok = (v: object) => newPlayerRegistrationInput.safeParse(v).success;
   assert.equal(ok(base), true, "the current form (no tier) keeps working");
-  assert.equal(ok({ ...base, tier: "registered", password: "long enough", displayNickname: "Owl" }), true);
-  assert.equal(ok({ ...base, tier: "registered", password: "long enough" }), false);
-  assert.equal(ok({ ...base, tier: "registered", displayNickname: "Owl" }), false);
-  assert.equal(ok({ ...base, tier: "registered", password: "short", displayNickname: "Owl" }), false);
-  assert.equal(ok({ ...base, tier: "registered", password: "long enough", displayNickname: "admin" }), false);
+  assert.equal(ok({ ...base, tier: "registered" }), true);
   assert.equal(ok({ ...base, tier: "guest" }), true);
-  assert.equal(ok({ ...base, tier: "guest", password: "long enough" }), false);
-  assert.equal(ok({ ...base, tier: "guest", displayNickname: "Owl" }), false);
   assert.equal(ok({ ...base, tier: "vip" }), false);
+  // F1: public intake takes no account details. A password or nickname from
+  // an older cached form is stripped by the schema, never hashed or stored.
+  for (const v of [
+    { ...base, tier: "registered", password: "long enough", displayNickname: "Owl" },
+    { ...base, tier: "registered", password: "short", displayNickname: "admin" },
+    { ...base, tier: "guest", password: "long enough", displayNickname: "Owl" },
+  ]) {
+    const parsed = newPlayerRegistrationInput.safeParse(v);
+    assert.equal(parsed.success, true);
+    assert.ok(!("password" in parsed.data!), "the password never leaves the schema");
+    assert.ok(!("displayNickname" in parsed.data!), "nor the nickname");
+  }
 });
 
 test("player endpoints answer 503 without their secret, before reading anything", async () => {

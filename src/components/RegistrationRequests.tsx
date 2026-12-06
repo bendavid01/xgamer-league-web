@@ -182,10 +182,9 @@ function ApprovalOutcome({
         </>
       )}
       The XG ID is assigned when you click Approve
-      {nextXgId ? " (another approval first can take this number)" : ""}.{" "}
-      {request.accountReady
-        ? "Their player login activates at the same moment, with the password they chose."
-        : "They set up their login later with a claim code from Edit player details."}
+      {nextXgId ? " (another approval first can take this number)" : ""}. Their
+      player login stays off until they redeem a claim code: issue one from
+      Edit player details and send it to the WhatsApp number you verified.
     </p>
   );
 }
@@ -279,12 +278,14 @@ function ReviewRequest({
               <p className="text-sm">
                 Requested display nickname:{" "}
                 <strong>
-                  {request.nickname ?? "none (not set at signup)"}
+                  {request.nickname ?? "none (chosen when they claim their account)"}
                 </strong>
                 {request.nickname && (
                   <span className="text-slate-400">
                     {" "}
-                    · locks on approval if still free
+                    · from the earlier signup form: reserved on approval if
+                    still free; the player confirms or replaces it when they
+                    claim their account
                   </span>
                 )}
               </p>

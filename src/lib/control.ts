@@ -32,8 +32,10 @@ import {
   canReviewRegistration,
   registrationReviewReason,
   recheckRegistrationReviewer,
+  requireEntrantRoom,
   requireRegistrationReviewer,
 } from "./registration-review";
+import { MAX_OPPONENTS, MAX_REVIEW_BATCH } from "./limits";
 
 /* ─────────────────────────── Commands ─────────────────────────── */
 
@@ -81,7 +83,8 @@ const command = z.discriminatedUnion("action", [
       z.literal(32),
     ]),
     legs: z.union([z.literal(1), z.literal(2)]),
-    perPlayer: z.number().int().min(1).max(127).nullable(),
+    // The database allows 1–63 (tournament_opponents_check, migration 002).
+    perPlayer: z.number().int().min(1).max(MAX_OPPONENTS).nullable(),
     startsOn: z
       .string()
       .regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -99,10 +102,11 @@ const command = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("review"),
     tournament: tid,
+    // Small enough that the request always fits the API's body limit.
     items: z
       .array(z.object({ id: uuid, revision: z.number().int() }))
       .min(1)
-      .max(200),
+      .max(MAX_REVIEW_BATCH),
     status: z.enum(["approved", "rejected", "pending"]),
     verified: z.boolean(),
     // Every registration decision is a main-admin decision with an audited reason (M1).
@@ -325,17 +329,14 @@ export async function home(resolve = actor) {
 }
 
 /**
- * Pending registration reviews across live tournaments. "accounts" are
- * registered applicants who set a password at signup: approving them activates
- * an XG player login at once.
+ * Pending registration reviews across live tournaments. Approval never
+ * activates a login: registered players claim their account with an
+ * organizer's one-time code afterwards.
  */
 async function playerApprovalCounts() {
   const sql = db();
-  const [fresh] = await sql<
-    { registered: number; accounts: number; guests: number }[]
-  >`select
+  const [fresh] = await sql<{ registered: number; guests: number }[]>`select
       count(*) filter (where r.registration_tier='registered')::int as registered,
-      count(*) filter (where r.registration_tier='registered' and r.pending_password_hash is not null)::int as accounts,
       count(*) filter (where r.registration_tier='guest')::int as guests
     from new_player_registration_request r join tournament t on t.id=r.tournament_id
     where r.status='pending' and t.deleted_at is null`;
@@ -621,7 +622,11 @@ export async function run(user: Who, c: Command) {
       return a;
     };
     /** A player joining mid-league: not already in it, not a removed record. */
-    const incoming = async (playerId?: string, code?: string) => {
+    /**
+     * `adds` is how many approved players the change adds in the end: 1 for
+     * an addition, 0 for a swap (the player leaving is withdrawn afterwards).
+     */
+    const incoming = async (playerId?: string, code?: string, adds = 1) => {
       if (!!playerId === !!code)
         throw new HttpError(400, "Choose one player: an entry or an XG ID.");
       let p;
@@ -652,6 +657,8 @@ export async function run(user: Who, c: Command) {
           409,
           `${p.gaming_name} already has fixtures in this tournament.`,
         );
+      // The fixture generator's ceiling applies mid-league too.
+      await requireEntrantRoom(tx, tournamentId!, adds);
       // Approve their entry (re-using an earlier one: one entry per player).
       if (a)
         await tx`update application set status='approved',deleted_at=null,verified_at=now(),revision=revision+1 where id=${a.id}`;
@@ -891,6 +898,7 @@ export async function run(user: Who, c: Command) {
       // Lock and check every entry first, then confirm the reviewer, then write.
       const changed: string[] = [];
       const seen = new Set<string>();
+      let newlyApproved = 0;
       for (const item of c.items) {
         const [a] =
           await tx`select * from application where id=${item.id} and tournament_id=${tournamentId} and deleted_at is null for update`;
@@ -906,10 +914,13 @@ export async function run(user: Who, c: Command) {
             await tx`select 1 from player where id=${a.player_id} and deleted_at is not null`;
           if (retired)
             throw new HttpError(409, "A removed player record can't be approved.");
+          if (a.status !== "approved") newlyApproved++;
         }
         seen.add(a.id);
         changed.push(a.player_id);
       }
+      // The fixture generator's ceiling, checked before anything is written.
+      await requireEntrantRoom(tx, tournamentId!, newlyApproved);
       recheckRegistrationReviewer(user);
       for (const item of c.items)
         await tx`update application set status=${c.status},verified_at=${c.status === "approved" ? new Date() : null},revision=revision+1 where id=${item.id}`;
@@ -1223,7 +1234,8 @@ export async function run(user: Who, c: Command) {
       const a = await activeEntry(c.out);
       const scored = await scoredFor(c.out);
       // Never the player leaving: they are still approved here, so refused.
-      const p = await incoming(c.playerId, c.code);
+      // Net zero: the player leaving is withdrawn below, so a full field can swap.
+      const p = await incoming(c.playerId, c.code, 0);
       // The newcomer takes over the whole slot: every fixture of the player
       // leaving, played or not. Results stay attached to the slot, so the
       // table, the Top N and every fixture keep pointing at approved players.

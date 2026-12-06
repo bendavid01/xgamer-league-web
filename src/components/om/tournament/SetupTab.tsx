@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { RotateCcw, Trash2 } from "lucide-react";
 import { formatChoice, tournamentLabel, type FormatChoice } from "@/lib/labels";
+import { MAX_OPPONENTS } from "@/lib/limits";
 import { PHASE, fieldOpenFor, shortDate } from "../labels";
 import type { Act, Competitions, Workspace } from "../types";
 import { Choice, FormatChoices, PublishSwitch } from "../ui";
@@ -250,7 +251,7 @@ function Settings({ data, act }: { data: Workspace; act: Act }) {
                   name="perPlayer"
                   type="number"
                   min={1}
-                  max={127}
+                  max={MAX_OPPONENTS}
                   defaultValue={t.opponents ?? ""}
                   className="control-input"
                   inputMode="numeric"

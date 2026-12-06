@@ -132,12 +132,53 @@ async function recordFailure(tx: TransactionSql, playerId: string) {
   return { ok: false as const, locked: row.locked };
 }
 
-/** The database clock, so a new session is never older than the password it follows. */
-async function databaseSecond(tx: TransactionSql) {
-  const [{ now }] = await tx<
-    { now: number }[]
-  >`select floor(extract(epoch from now()))::bigint::int as now`;
-  return now;
+/**
+ * Sessions carry whole seconds (iat), and playerForSession accepts a session
+ * only when floor(password_changed_at) <= iat. So that no session issued
+ * before a password change can survive it, even one issued earlier in the
+ * same second (F3), a change is stamped at the next whole second after both
+ * now and the previous change, and the session it issues carries that second.
+ * Sign-ins afterwards carry at least that second (signInSecond). Sessions
+ * issued before this rule keep working: the check itself is unchanged.
+ */
+async function setPassword(
+  tx: TransactionSql,
+  playerId: string,
+  passwordHash: string,
+) {
+  const [row] = await tx<{ iat: number }[]>`
+    update player_credential set password_hash=${passwordHash},
+      password_changed_at=to_timestamp(greatest(
+        floor(extract(epoch from now())),
+        coalesce(floor(extract(epoch from password_changed_at)), 0)) + 1),
+      failed_attempts=0,locked_until=null,last_login_at=now(),updated_at=now()
+    where player_id=${playerId}
+    returning floor(extract(epoch from password_changed_at))::bigint::int as iat`;
+  return row.iat;
+}
+
+/** A successful sign-in: the count resets, and the session is never older than the password. */
+async function signInSecond(tx: TransactionSql, playerId: string) {
+  const [row] = await tx<{ iat: number }[]>`
+    update player_credential set failed_attempts=0,locked_until=null,
+      last_login_at=now(),updated_at=now()
+    where player_id=${playerId}
+    returning greatest(floor(extract(epoch from now())),
+      floor(extract(epoch from password_changed_at)))::bigint::int as iat`;
+  return row.iat;
+}
+
+/** The player's unused, unrevoked, unexpired code matching what they typed, locked. */
+async function liveCode(tx: TransactionSql, playerId: string, typed: string) {
+  const hashes = (["claim", "reset"] as const).map((purpose) =>
+    oneTimeCodeHash(playerId, purpose, typed),
+  );
+  const [code] = await tx<{ id: string; purpose: CodePurpose }[]>`
+    select id,purpose from player_one_time_code
+    where player_id=${playerId} and used_at is null and revoked_at is null
+      and expires_at > now() and code_hash = any(${hashes})
+    for update`;
+  return code ?? null;
 }
 
 function attemptResult(result: Attempt, wrong: string) {
@@ -151,28 +192,45 @@ function attemptResult(result: Attempt, wrong: string) {
 /**
  * XG ID + password. Failures are counted and committed even though the request
  * fails, which is why the transaction returns a result instead of throwing.
+ *
+ * scrypt (about 16 MiB and tens of milliseconds) never runs inside a
+ * transaction or while a row is locked: the account is read first, the
+ * password checked with no transaction open, and only then is the outcome
+ * written in a short transaction that re-checks the account under its lock.
  */
 export async function login(input: z.infer<typeof loginInput>, ip: string) {
   requirePlayerAuthConfigured();
   await checkAuthLimit(ip);
+  const [account] = await db()<
+    { id: string; password_hash: string | null; locked: boolean }[]
+  >`select p.id,c.password_hash,coalesce(c.locked_until > now(), false) as locked
+    from player p left join player_credential c on c.player_id=p.id
+    where p.public_no=${input.xgId} and p.player_type='registered' and p.deleted_at is null`;
+  // Unknown IDs and guests take as long as a real check, and create nothing.
+  if (!account) {
+    await burnPasswordCheck(input.password);
+    return attemptResult({ ok: false, locked: false }, WRONG_LOGIN);
+  }
+  // A locked XG ID is refused before any hashing.
+  if (account.locked)
+    return attemptResult({ ok: false, locked: true }, WRONG_LOGIN);
+  const matches = await verifyPassword(input.password, account.password_hash);
   const result = await db().begin(async (tx): Promise<Attempt> => {
-    const account = await lockAccount(tx, input.xgId);
-    // Unknown IDs and guests take as long as a real check.
-    if (!account) {
-      await burnPasswordCheck(input.password);
+    const current = await lockAccount(tx, input.xgId);
+    if (!current || current.player.id !== account.id)
       return { ok: false, locked: false };
-    }
-    const { player, credential } = account;
+    const { player, credential } = current;
     if (credential.locked) return { ok: false, locked: true };
-    if (!(await verifyPassword(input.password, credential.password_hash)))
-      return recordFailure(tx, player.id);
-    await tx`update player_credential set failed_attempts=0,locked_until=null,
-      last_login_at=now(),updated_at=now() where player_id=${player.id}`;
+    if (!matches) return recordFailure(tx, player.id);
+    // The password changed while it was being checked (a reset in between):
+    // the old one proves nothing now.
+    if (credential.password_hash !== account.password_hash)
+      return { ok: false, locked: false };
     return {
       ok: true,
       playerId: player.id,
       xgId: playerCode(player.public_no),
-      iat: await databaseSecond(tx),
+      iat: await signInSecond(tx, player.id),
     };
   });
   return attemptResult(result, WRONG_LOGIN);
@@ -181,6 +239,11 @@ export async function login(input: z.infer<typeof loginInput>, ip: string) {
 /**
  * Redeems an organizer's claim or reset code: sets the password, and on a claim
  * the nickname (once). Wrong codes count toward the same lockout as sign-in.
+ *
+ * The cheap checks come first (F3): the XG ID, the lockout and the code are
+ * checked, and a wrong code recorded, before the new password is hashed. The
+ * hash is computed with no transaction open; the write then re-checks the same
+ * code under the account lock.
  */
 export async function redeemOneTimeCode(
   input: z.infer<typeof redeemInput>,
@@ -188,25 +251,39 @@ export async function redeemOneTimeCode(
 ) {
   requirePlayerAuthConfigured();
   await checkAuthLimit(ip);
-  // Hashed before any lock is taken; used only if the code turns out valid.
+  const check = await db().begin(
+    async (tx): Promise<{ done: Attempt } | { playerId: string; codeId: string }> => {
+      const account = await lockAccount(tx, input.xgId);
+      if (!account) return { done: { ok: false, locked: false } };
+      const { player, credential } = account;
+      if (credential.locked) return { done: { ok: false, locked: true } };
+      const code = await liveCode(tx, player.id, input.code);
+      if (!code) return { done: await recordFailure(tx, player.id) };
+      return { playerId: player.id, codeId: code.id };
+    },
+  );
+  if ("done" in check) return attemptResult(check.done, WRONG_CODE);
+  // The code is right: only now is the new password hashed.
   const passwordHash = await hashPassword(input.newPassword);
   const result = await db().begin(async (tx): Promise<Attempt> => {
     const account = await lockAccount(tx, input.xgId);
-    if (!account) return { ok: false, locked: false };
+    if (!account || account.player.id !== check.playerId)
+      return { ok: false, locked: false };
     const { player, credential } = account;
     if (credential.locked) return { ok: false, locked: true };
-    const hashes = (["claim", "reset"] as const).map((purpose) =>
-      oneTimeCodeHash(player.id, purpose, input.code),
-    );
-    const [code] = await tx<{ id: string; purpose: CodePurpose }[]>`
-      select id,purpose from player_one_time_code
-      where player_id=${player.id} and used_at is null and revoked_at is null
-        and expires_at > now() and code_hash = any(${hashes})
-      for update`;
-    if (!code) return recordFailure(tx, player.id);
+    // Still the same live code: not used, revoked or expired meanwhile.
+    const code = await liveCode(tx, player.id, input.code);
+    if (!code || code.id !== check.codeId) return { ok: false, locked: false };
 
     // The code is right. Nickname problems below roll back without using it.
     let nickname: string | null = null;
+    // Claiming without typing a nickname keeps the one reserved at approval
+    // and locks it: the verified player has now seen and accepted it.
+    const confirmNickname =
+      input.displayNickname === undefined &&
+      code.purpose === "claim" &&
+      !player.nickname_locked &&
+      !!player.display_nickname;
     if (input.displayNickname !== undefined) {
       const wanted = input.displayNickname;
       if (player.nickname_locked || code.purpose !== "claim") {
@@ -229,23 +306,22 @@ export async function redeemOneTimeCode(
     // One redemption ends every other outstanding code for this player.
     await tx`update player_one_time_code set revoked_at=now()
       where player_id=${player.id} and used_at is null and revoked_at is null`;
-    await tx`update player_credential set password_hash=${passwordHash},password_changed_at=now(),
-      failed_attempts=0,locked_until=null,last_login_at=now(),updated_at=now()
-      where player_id=${player.id}`;
+    const iat = await setPassword(tx, player.id, passwordHash);
     if (nickname)
       await tx`update player set display_nickname=${nickname},nickname_locked=true where id=${player.id}`;
+    else if (confirmNickname)
+      await tx`update player set nickname_locked=true where id=${player.id}`;
     const xgId = playerCode(player.public_no);
     await tx`insert into audit_event(actor,actor_name,actor_role,action,entity,summary,affected,after_value)
       values(${"player:" + player.id},${auditText(nickname ?? player.display_nickname ?? player.gaming_name)},'player',
         ${code.purpose === "claim" ? "player.account.claim" : "player.password.reset"},${player.id},
         ${code.purpose === "claim" ? "Claimed XG account with organizer code" : "Reset password with organizer code"},
-        ${xgId},${tx.json({ purpose: code.purpose, nickname_set: !!nickname })})`;
-    return {
-      ok: true,
-      playerId: player.id,
-      xgId,
-      iat: await databaseSecond(tx),
-    };
+        ${xgId},${tx.json({
+          purpose: code.purpose,
+          nickname_set: !!nickname,
+          ...(confirmNickname ? { nickname_confirmed: true } : {}),
+        })})`;
+    return { ok: true, playerId: player.id, xgId, iat };
   });
   return attemptResult(result, WRONG_CODE);
 }
@@ -367,8 +443,9 @@ export async function hubData(player: HubPlayer) {
           form: profile.form,
         }
       : null,
-    announcements: announcements.map((n) => ({
-      id: n.id,
+    // Keyed by position: no database id reaches the client (F6).
+    announcements: announcements.map((n, i) => ({
+      id: `${n.tournament_id}-update-${String(i).padStart(4, "0")}`,
       tournamentId: n.tournament_id,
       title: n.title,
       message: n.message,

@@ -5,6 +5,7 @@ import {
   type PublicTournament,
 } from "./tournaments";
 import { formatChoice, type FormatChoice } from "./labels";
+import { publicTournamentView } from "./public-view";
 
 /** Statuses of a season that is running: registration, league or knockout. */
 const ACTIVE: PublicTournament["status"][] = ["open", "locked", "league", "knockout"];
@@ -265,8 +266,11 @@ export function participantStatus(
 
 /** Everything the /champions/<tournament> page needs. Public fields only. */
 export const getChampionsTournament = cache(async (id: string) => {
-  const data = await getTournament(id);
-  if (!data) return null;
+  const loaded = await getTournament(id);
+  if (!loaded) return null;
+  // Public keys throughout (F6): players by XG ID ("guest-N" for guests),
+  // fixtures by position. The page renders this whole object.
+  const data = publicTournamentView(loaded);
   const t = data.tournament;
   // A podium is official only once the tournament is finished and an organizer
   // has confirmed 1st place. Nothing is ever taken from a running table.

@@ -25,6 +25,7 @@ import {
   registrationProofMatches,
   registrationReviewReason,
   registrationVerification,
+  requireEntrantRoom,
   requireRegistrationReviewer,
 } from "./registration-review";
 
@@ -320,6 +321,8 @@ async function addVerifiedEntry(
     reason: why,
   };
 
+  // Both branches below add one approved player (a restore or a new entry).
+  await requireEntrantRoom(tx, tournamentId, 1);
   // Every lock is held: confirm the reviewer is still a main admin before writing.
   recheckRegistrationReviewer(organizer);
   let applicationId: string;

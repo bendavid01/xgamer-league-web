@@ -3,6 +3,7 @@ import { useState } from "react";
 import ReturningPlayers, {
   NewPlayerApplications,
 } from "@/components/RegistrationRequests";
+import { MAX_REVIEW_BATCH } from "@/lib/limits";
 import { FILTERS, SOURCE_TAG, fieldOpenFor } from "../labels";
 import OmDrawer from "../OmDrawer";
 import PlayerDetails from "../player/PlayerDetails";
@@ -204,6 +205,8 @@ function Roster({
             <span className="block text-xs text-slate-400">
               Recorded in the activity log. Leave phone numbers, verification
               codes and credentials out of this note.
+              {selected.size >= MAX_REVIEW_BATCH &&
+                ` Up to ${MAX_REVIEW_BATCH} players per decision: review the rest in another batch.`}
             </span>
           </label>
           <button
@@ -250,12 +253,18 @@ function Roster({
                   disabled={!fieldOpen || !admin}
                   checked={
                     visible.length > 0 &&
-                    visible.every((a) => selected.has(a.id))
+                    visible
+                      .slice(0, MAX_REVIEW_BATCH)
+                      .every((a) => selected.has(a.id))
                   }
                   onChange={(e) =>
                     setSelected(
                       e.target.checked
-                        ? new Set(visible.map((a) => a.id))
+                        ? new Set(
+                            visible
+                              .slice(0, MAX_REVIEW_BATCH)
+                              .map((a) => a.id),
+                          )
                         : new Set(),
                     )
                   }
@@ -275,7 +284,12 @@ function Roster({
                   <input
                     type="checkbox"
                     aria-label={`Select ${a.gaming_name}`}
-                    disabled={!fieldOpen || !admin}
+                    disabled={
+                      !fieldOpen ||
+                      !admin ||
+                      (!selected.has(a.id) &&
+                        selected.size >= MAX_REVIEW_BATCH)
+                    }
                     checked={selected.has(a.id)}
                     onChange={(e) => {
                       const next = new Set(selected);

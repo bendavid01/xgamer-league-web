@@ -46,7 +46,12 @@ export async function dataHealth() {
   return healthReport();
 }
 
-export async function healthReport(): Promise<Section[]> {
+/** The legacy Sanity archive loader; tests pass a stub so they never go online. */
+export type LegacyArchive = () => ReturnType<typeof getLeague>;
+
+export async function healthReport(
+  legacyArchive: LegacyArchive = getLeague,
+): Promise<Section[]> {
   const sql = db();
   const sections: Section[] = [];
 
@@ -422,7 +427,7 @@ export async function healthReport(): Promise<Section[]> {
   });
 
   /* ── 5. Legacy Sanity archive ── */
-  const league = await getLeague();
+  const league = await legacyArchive();
   const stages = [...new Set(league.matches.map((m) => m.stage ?? "No stage"))];
   const broken = league.matches.filter((m) => !m.home || !m.away);
   sections.push({

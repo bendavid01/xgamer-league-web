@@ -14,6 +14,7 @@ import {
   listTournaments,
 } from "@/lib/tournaments";
 import { getLiveStatus, liveNow } from "@/lib/live";
+import { publicTournamentView } from "@/lib/public-view";
 import { communityLinks } from "@/lib/community";
 import { PlayerName } from "@/components/PlayerName";
 import { championTitle } from "@/lib/labels";
@@ -258,13 +259,15 @@ function HomeKnockout({
   data: NonNullable<Awaited<ReturnType<typeof getTournament>>>;
   qualifiers: number;
 }) {
-  const byId = new Map(data.players.map((p) => [p.id, p]));
+  // Public keys only (F6): no player UUID in the rendered board.
+  const view = publicTournamentView(data);
+  const byId = new Map(view.players.map((p) => [p.id, p]));
   return (
     <KnockoutBoard
       compact
-      qualified={data.qualified}
-      leagueWinner={data.leagueWinner}
-      matchups={data.matchups}
+      qualified={view.qualified}
+      leagueWinner={view.leagueWinner}
+      matchups={view.matchups}
       who={(id) => byId.get(id) ?? { code: "", name: "Player" }}
       qualifiers={qualifiers}
       headingId={`home-knockout-${data.tournament.id}`}

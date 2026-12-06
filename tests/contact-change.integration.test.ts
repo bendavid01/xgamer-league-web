@@ -11,6 +11,7 @@ import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import postgres from "postgres";
 import { isLocalTestDatabase, testDatabaseUrl } from "./helpers/test-database";
+import { offlineArchive } from "./helpers/offline-archive";
 import { approveNewPlayer } from "./helpers/approve-new-player";
 
 // W-L1: capture every console line written while these tests run.
@@ -691,12 +692,30 @@ test(
       } = p;
       return rest;
     };
+    // F4: an account code sent to the old number before the change.
+    await sql`insert into player_one_time_code(player_id,purpose,code_hash,expires_at,created_by_admin)
+      values(${ply.ann.id},'claim',${"ab".repeat(32)},now()+interval '1 day','759756138437804042')`;
     const before = await row();
     const s = await start(B, ply.ann, "9833300001", {
       expectedContactVersion: 2,
     });
     const done = await code(B, String(s.changeId), String(s.code));
     assert.equal(done.status, "completed");
+    // F4: revoked in the same transaction as the number change.
+    assert.deepEqual(
+      [
+        ...(await sql`select (revoked_at is not null) as revoked, used_at from player_one_time_code
+          where player_id=${ply.ann.id}`),
+      ],
+      [{ revoked: true, used_at: null }],
+    );
+    assert.equal(
+      (
+        await sql`select after_value from audit_event where entity=${String(s.changeId)}
+          and after_value->>'outcome'='completed'`
+      )[0]?.after_value.revoked_account_codes,
+      1,
+    );
     assert.equal(
       (
         await sql`select status from contact_change where id=${String(s.changeId)}`
@@ -1949,7 +1968,7 @@ test(
       await getTournament(H),
       await getTournament(W),
       await getProfile(ply.ann.code),
-      await healthReport(),
+      await healthReport(offlineArchive),
     ]);
     check("public pages and Data health", pub);
     const changes = JSON.stringify(await cc.contactChanges(as(A)));

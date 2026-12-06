@@ -118,7 +118,7 @@ export default function OmOverview({
           {
             key: "auth",
             label: "XG Player Auth approvals",
-            hint: `${approvals.registered} registered (${approvals.accounts} with login ready) · ${approvals.guests} guest`,
+            hint: `${approvals.registered} registered · ${approvals.guests} guest`,
             count: approvals.registered + approvals.guests,
             go: () =>
               openTournament(

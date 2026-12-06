@@ -1,6 +1,11 @@
 import { db } from "@/lib/db";
 
-/** Public champion photo. Only served once the tournament is published. */
+/**
+ * Public champion photo. Only served once the tournament is published.
+ * Never cached (F7): the photo is shown with the player's consent, so once an
+ * organizer replaces, unpublishes or deletes it, no shared CDN or browser
+ * cache may keep serving the old one.
+ */
 export async function GET(
   _request: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -17,7 +22,7 @@ export async function GET(
     return new Response(new Uint8Array(row.data), {
       headers: {
         "Content-Type": row.content_type,
-        "Cache-Control": "public, max-age=300, s-maxage=86400",
+        "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
       },
     });

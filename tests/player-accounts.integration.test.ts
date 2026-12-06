@@ -73,6 +73,7 @@ before(async () => {
   process.env.APP_ORIGIN = ORIGIN;
   process.env.MAIN_ADMIN_DISCORD_IDS = `${admin.id},${otherAdmin.id}`;
   process.env.PLAYER_SESSION_SECRET = "test-only-player-session-secret-abcdef0123";
+  process.env.CONTACT_EDITING = "on";
   sql = (await import("../src/lib/db")).db();
   routes = {
     register: (await import("../src/app/api/registrations/route")).POST,
@@ -156,23 +157,26 @@ const redeem = (body: Record<string, unknown>) =>
 let activated: { xgId: string; playerId: string; password: string; token: string };
 
 test(
-  "a registered applicant's password is hashed at signup, activated by approval and the hash purged",
+  "F1: approval never activates a signup password; the verified player claims the account with an organizer code",
   { skip },
   async () => {
+    // An older cached form still sends a password and nickname: accepted,
+    // never hashed or stored.
     const password = "Signup pass 1";
     const { res, json, phone } = await apply({
       playerName: "Account Holder",
       tier: "registered",
       password,
-      displayNickname: "  Night  Hawk ",
+      displayNickname: "Signup Nick",
     });
     assert.equal(res.status, 202);
     const [pending] = await sql`select registration_tier,pending_password_hash,pending_nickname
       from new_player_registration_request where id=${json.reference}`;
-    assert.equal(pending.registration_tier, "registered");
-    assert.equal(pending.pending_nickname, "Night Hawk");
-    assert.match(pending.pending_password_hash, /^scrypt\$/);
-    assert.ok(!pending.pending_password_hash.includes(password));
+    assert.deepEqual(
+      [pending.registration_tier, pending.pending_password_hash, pending.pending_nickname],
+      ["registered", null, null],
+      "intake stores no account details",
+    );
     // No XG ID exists yet: the review screen previews the next one, and nothing is reserved.
     const seqBefore = (await sql`select last_value::int as v, is_called from player_public_no_seq`)[0];
     const workspace = await control.snapshot(CUP, asAdmin);
@@ -183,21 +187,24 @@ test(
       seqBefore,
     );
     const shown = workspace.newPlayerRequests!.find((r) => r.reference === json.reference)!;
-    assert.deepEqual([shown.tier, shown.accountReady, shown.nickname], ["registered", true, "Night Hawk"]);
+    assert.deepEqual([shown.tier, shown.nickname], ["registered", null]);
+    assert.ok(!("accountReady" in shown));
     // A coordinator never sees the preview or the queue.
     assert.equal((await control.snapshot(CUP, asCoordinator)).nextAvailableXgId, undefined);
 
     const result = await approveIt(json.reference, phone);
     assert.equal(result.code, preview, "the previewed XG ID is minted by the approval");
-    assert.equal(result.accountActivated, true);
+    assert.equal(result.accountActivated, false);
     const [player] = await sql`select id,public_no,player_type,display_nickname,nickname_locked from player where id=${result.playerId}`;
     assert.deepEqual(
       [player.player_type, player.display_nickname, player.nickname_locked],
-      ["registered", "Night Hawk", true],
+      ["registered", null, false],
     );
-    const [credential] = await sql`select password_hash,password_changed_at from player_credential where player_id=${player.id}`;
-    assert.equal(credential.password_hash, pending.pending_password_hash, "the signup hash moved unchanged");
-    assert.ok(credential.password_changed_at);
+    assert.equal(
+      (await sql`select count(*)::int as n from player_credential where player_id=${player.id}`)[0].n,
+      0,
+      "login stays disabled: no credential from signup",
+    );
     const [decided] = await sql`select status,gaming_name,contact_proof,pending_password_hash,pending_nickname
       from new_player_registration_request where id=${json.reference}`;
     assert.deepEqual(decided, {
@@ -208,19 +215,45 @@ test(
       pending_nickname: null,
     });
     const [event] = await sql`select after_value from audit_event where action='application.create' and affected=${result.code}`;
-    assert.equal(event.after_value.account_activated, true);
-    assert.equal(event.after_value.nickname_locked, true);
+    assert.deepEqual(
+      [
+        event.after_value.account_activated,
+        event.after_value.login,
+        event.after_value.signup_password_discarded,
+        event.after_value.nickname_reserved,
+      ],
+      [false, "claim_code", false, false],
+    );
     assert.ok(!JSON.stringify(event.after_value).includes("scrypt"));
 
-    // The player can sign in the moment the approval commits.
-    const signedIn = await login(result.code, password);
+    // The password typed at signup never signs in.
+    assert.equal((await login(result.code, password)).status, 401);
+    // The organizer's claim code (sent to the verified number) sets the
+    // password and, once, the nickname.
+    const claim = await issue(result.playerId, { purpose: "claim" }, asAdmin);
+    const claimed = await redeem({
+      xgId: result.code,
+      code: claim.code,
+      newPassword: "Claimed pass 1",
+      displayNickname: "  Night  Hawk ",
+    });
+    assert.equal(claimed.status, 200);
+    assert.deepEqual(
+      { ...(await sql`select display_nickname,nickname_locked from player where id=${player.id}`)[0] },
+      { display_nickname: "Night Hawk", nickname_locked: true },
+    );
+    const [claimEvent] = await sql`select after_value from audit_event where action='player.account.claim' and entity=${player.id}`;
+    assert.deepEqual(claimEvent.after_value, { purpose: "claim", nickname_set: true });
+    assert.equal((await login(result.code, password)).status, 401, "still not the signup password");
+
+    const signedIn = await login(result.code, "Claimed pass 1");
     assert.equal(signedIn.status, 200);
     const cookie = signedIn.headers.get("set-cookie")!;
     assert.match(cookie, /; Path=\/; HttpOnly; SameSite=Lax; Max-Age=604800/);
     // The navbar hint: the expiry only, readable by the page, never identity.
     const [, hint] = signedIn.headers.getSetCookie();
     assert.match(hint, /^xg_player_hint=\d+; Path=\/; SameSite=Lax; Max-Age=604800$/);
-    activated = { xgId: result.code, playerId: player.id, password, token: tokenOf(signedIn)! };
+    activated = { xgId: result.code, playerId: player.id, password: "Claimed pass 1", token: tokenOf(signedIn)! };
   },
 );
 
@@ -242,16 +275,81 @@ test("rejection erases the applicant's password hash and nickname", { skip }, as
   assert.equal((await sql`select last_value::int as v from player_public_no_seq`)[0].v, seq, "no XG ID used");
 });
 
-test("intake refuses taken nicknames, reserved words and account fields on a guest", { skip }, async () => {
-  const taken = await apply({ playerName: "Copycat", tier: "registered", password: "Copycat pass", displayNickname: "night hawk" });
-  assert.equal(taken.res.status, 409);
-  const reserved = await apply({ playerName: "Sneaky", tier: "registered", password: "Sneaky pass1", displayNickname: "Admin_01" });
-  assert.equal(reserved.res.status, 400);
-  const guest = await apply({ playerName: "Guest Fields", tier: "guest", password: "Guest pass 1" });
-  assert.equal(guest.res.status, 400);
-  const short = await apply({ playerName: "Short Pass", tier: "registered", password: "short", displayNickname: "Shorty" });
-  assert.equal(short.res.status, 400);
-  assert.match(short.json.error, /8–128/);
+test("intake never takes account details: a password or nickname from an older form is ignored", { skip }, async () => {
+  const guest = await apply({ playerName: "Guest Fields", tier: "guest", password: "Guest pass 1", displayNickname: "Guesty" });
+  assert.equal(guest.res.status, 202);
+  const short = await apply({ playerName: "Short Pass", tier: "registered", password: "short", displayNickname: "Admin_01" });
+  assert.equal(short.res.status, 202);
+  const stored = await sql`select pending_password_hash,pending_nickname from new_player_registration_request
+    where id in (${guest.json.reference}, ${short.json.reference})`;
+  assert.deepEqual(
+    stored.map((r) => [r.pending_password_hash, r.pending_nickname]),
+    [[null, null], [null, null]],
+  );
+  assert.equal((await apply({ playerName: "Bad Tier", tier: "vip" })).res.status, 400);
+  // Keep the review queue as the later tests expect it.
+  for (const reference of [guest.json.reference, short.json.reference])
+    await approve({ action: "newPlayer.reject", tournament: CUP, reference, reason: "Synthetic intake check only." }, asAdmin);
+});
+
+test("F1 regression: a password submitted before the real applicant can never authenticate the approved player", { skip }, async () => {
+  const { newPlayerContactProof } = await import("../src/lib/registration");
+  const attackerPassword = "Attacker pass 1";
+  const phone = `+91${nextPhone()}`;
+  // A pending row from the earlier form, submitted by someone who knew the
+  // victim's number, name and team, still holding their password hash and
+  // nickname (production may have such rows).
+  const [legacyRow] = await sql`insert into new_player_registration_request(tournament_id,gaming_name,team_name,
+      contact_proof,consent_version,registration_tier,pending_password_hash,pending_nickname)
+    values(${CUP},'Hijack Target','Night Owls',${newPlayerContactProof(CUP, phone)},'2026-10-v3','registered',
+      ${await auth.hashPassword(attackerPassword)},'Impostor') returning id`;
+  // 1. The real applicant applies with the same details: never handed the
+  //    reference that carries someone else's account choices.
+  const mine = await apply({ phone: phone.slice(3), playerName: "Hijack Target", tier: "registered" });
+  assert.equal(mine.res.status, 409);
+  assert.equal(mine.json.reference, undefined);
+  // An exact retry of an application without account details still gets its reference.
+  const retryPhone = nextPhone();
+  const once = await apply({ phone: retryPhone, playerName: "Retry Player", tier: "registered" });
+  const twice = await apply({ phone: retryPhone, playerName: "Retry Player", tier: "registered", password: "Ignored pass 1" });
+  assert.equal(twice.json.reference, once.json.reference);
+  await approve(
+    { action: "newPlayer.reject", tournament: CUP, reference: once.json.reference, reason: "Synthetic retry check only." },
+    asAdmin,
+  );
+
+  // 2. Approving the old row discards the hash and creates no login.
+  const approved = await approveIt(legacyRow.id, phone);
+  assert.equal(approved.accountActivated, false);
+  assert.equal(
+    (await sql`select count(*)::int as n from player_credential where player_id=${approved.playerId} and password_hash is not null`)[0].n,
+    0,
+  );
+  const [event] = await sql`select after_value from audit_event where action='application.create' and affected=${approved.code}`;
+  assert.equal(event.after_value.signup_password_discarded, true);
+  assert.equal(
+    (await sql`select pending_password_hash from new_player_registration_request where id=${legacyRow.id}`)[0].pending_password_hash,
+    null,
+  );
+  // Their nickname is only reserved, not locked onto the account.
+  assert.deepEqual(
+    { ...(await sql`select display_nickname,nickname_locked from player where id=${approved.playerId}`)[0] },
+    { display_nickname: "Impostor", nickname_locked: false },
+  );
+  // The attacker's password fails now, and after the real player claims too;
+  // the real player replaces the nickname when claiming.
+  assert.equal((await login(approved.code, attackerPassword)).status, 401);
+  const claim = await issue(approved.playerId, { purpose: "claim" }, asAdmin);
+  assert.equal(
+    (await redeem({ xgId: approved.code, code: claim.code, newPassword: "Real owner 1", displayNickname: "Real Owner" })).status,
+    200,
+  );
+  assert.deepEqual(
+    { ...(await sql`select display_nickname,nickname_locked from player where id=${approved.playerId}`)[0] },
+    { display_nickname: "Real Owner", nickname_locked: true },
+  );
+  assert.equal((await login(approved.code, attackerPassword)).status, 401);
+  assert.equal((await login(approved.code, "Real owner 1")).status, 200);
 });
 
 test("the player hub reads only the session's own data; logout clears the cookie", { skip }, async () => {
@@ -305,8 +403,10 @@ test("five wrong passwords lock the XG ID for 15 minutes; success resets the cou
   assert.equal(reset.locked_until, null);
   assert.ok(reset.last_login_at);
   // Unknown XG IDs fail the same way and create nothing.
+  const credentials = async () => (await sql`select count(*)::int as n from player_credential`)[0].n;
+  const known = await credentials();
   assert.equal((await login("XG-9999", password)).status, 401);
-  assert.equal((await sql`select count(*)::int as n from player_credential`)[0].n, 1);
+  assert.equal(await credentials(), known);
 });
 
 let legacy: { xgId: string; playerId: string };
@@ -450,6 +550,15 @@ test("guests: no XG ID, no account, no profile, never in all-time rankings, stil
   assert.equal(league.standings[0].id, g);
   assert.equal(league.standings[0].pts, 6);
   assert.equal(league.standings.find((s) => s.id === a)!.pts, 1);
+  // F6: what the public pages render has no player or fixture UUID, and the
+  // relations still hold (the guest tops the table under its page key).
+  const { publicTournamentView, UUID_PATTERN } = await import("../src/lib/public-view");
+  const shown = publicTournamentView(league);
+  assert.doesNotMatch(JSON.stringify(shown), UUID_PATTERN);
+  assert.equal(shown.standings[0].id, "guest-1");
+  assert.equal(shown.players.find((p) => p.isGuest)!.id, "guest-1");
+  assert.ok(shown.fixtures.every((f) => [f.home, f.away].every((k) => shown.players.some((p) => p.id === k))));
+  assert.equal(new Set(shown.fixtures.map((f) => f.id)).size, shown.fixtures.length);
 
   const { getProfile } = await import("../src/lib/profile");
   assert.equal(await getProfile("GUEST"), null);
@@ -460,6 +569,15 @@ test("guests: no XG ID, no account, no profile, never in all-time rankings, stil
 
   const { getRecords } = await import("../src/lib/records");
   const records = (await getRecords())!;
+  // F6: the dossier the public profile page hands to the client: no UUID.
+  const { profileViewModel } = await import("../src/lib/profile-view");
+  const dossier = profileViewModel(mine, records, LEAGUE);
+  assert.equal(dossier.matches.length, 2);
+  assert.doesNotMatch(JSON.stringify(dossier), UUID_PATTERN);
+  // The hub's match lists come from the same profile.
+  const hubRes = await routes.me(get("/api/player/me", tokenOf(await login(activated.xgId, activated.password))!));
+  assert.equal(hubRes.status, 200);
+  assert.doesNotMatch(JSON.stringify(await hubRes.json()), UUID_PATTERN);
   assert.ok(!records.players.some((p) => p.id === g), "not on all-time boards");
   assert.equal(records.totals.players, records.players.length);
   assert.ok(records.players.some((p) => p.id === a));
@@ -506,7 +624,7 @@ test("the organizer API never accepts a player session", { skip }, async () => {
 });
 
 test("OM overview: the five latest audit events and pending account approvals", { skip }, async () => {
-  await apply({ playerName: "Waiting Account", tier: "registered", password: "Waiting pass1", displayNickname: "Waiter" });
+  await apply({ playerName: "Waiting Account", tier: "registered", displayNickname: "Waiter" });
   await apply({ playerName: "Waiting Legacy" });
   await apply({ playerName: "Waiting Guest", tier: "guest" });
   const home = await control.home(asAdmin);
@@ -514,8 +632,79 @@ test("OM overview: the five latest audit events and pending account approvals", 
   assert.deepEqual(home.recentActivity, home.audit.slice(0, 5));
   const ids = home.recentActivity.map((e) => Number(e.id));
   assert.deepEqual(ids, [...ids].sort((x, y) => y - x));
-  assert.deepEqual(home.playerApprovals, { registered: 2, accounts: 1, guests: 1, returning: 0 });
+  assert.deepEqual(home.playerApprovals, { registered: 2, guests: 1, returning: 0 });
   const coordinatorHome = await control.home(asCoordinator);
   assert.equal(coordinatorHome.playerApprovals, null);
   assert.deepEqual(coordinatorHome.recentActivity, []);
+});
+
+test("F3: sessions issued before a password reset stop working, even in the same second; later sign-ins work", { skip }, async () => {
+  const { xgId, playerId } = legacy;
+  // The current password is older than every session below.
+  await sql`update player_credential set password_changed_at=now()-interval '30 seconds',
+    failed_attempts=0,locked_until=null where player_id=${playerId}`;
+  const me = async (token: string) => (await routes.me(get("/api/player/me", token))).status;
+  const [{ now }] = await sql`select floor(extract(epoch from now()))::int as now`;
+  // A session minted at the database's current second, and a real sign-in.
+  const sameSecond = auth.signSession({ playerId, xgId }, now);
+  const signedIn = tokenOf(await login(xgId, "Unlocked pass 1"))!;
+  assert.deepEqual([await me(sameSecond), await me(signedIn)], [200, 200]);
+
+  const reset = await issue(playerId, { purpose: "reset" }, asAdmin);
+  const done = await redeem({ xgId, code: reset.code, newPassword: "Same second 1" });
+  assert.equal(done.status, 200);
+  // Deterministic whatever the clock does: the change is stamped after both.
+  assert.deepEqual([await me(sameSecond), await me(signedIn)], [401, 401]);
+  assert.equal(await me(tokenOf(done)!), 200, "the reset's own session works");
+  const after = await login(xgId, "Same second 1");
+  assert.equal(after.status, 200);
+  assert.equal(await me(tokenOf(after)!), 200, "a sign-in right after the reset works");
+
+  // A second reset straight away still ends the first reset's sessions.
+  const again = await issue(playerId, { purpose: "reset" }, asAdmin);
+  const second = await redeem({ xgId, code: again.code, newPassword: "Same second 2" });
+  assert.equal(second.status, 200);
+  assert.deepEqual([await me(tokenOf(done)!), await me(tokenOf(after)!)], [401, 401]);
+  assert.equal(await me(tokenOf(second)!), 200);
+});
+
+test("F3: a wrong or used code is refused before the new password is hashed, and still counts", { skip }, async () => {
+  const { xgId, playerId } = legacy;
+  const failures = async () =>
+    (await sql`select failed_attempts from player_credential where player_id=${playerId}`)[0].failed_attempts;
+  const start = await failures();
+  // No live code at all: refused and counted, nothing written to the account.
+  const [{ hash: before }] = await sql`select password_hash as hash from player_credential where player_id=${playerId}`;
+  assert.equal((await redeem({ xgId, code: "QQQQQQ", newPassword: "Never hashed 1" })).status, 401);
+  assert.equal(await failures(), start + 1);
+  assert.equal(
+    (await sql`select password_hash as hash from player_credential where player_id=${playerId}`)[0].hash,
+    before,
+  );
+  await sql`update player_credential set failed_attempts=0 where player_id=${playerId}`;
+});
+
+test("F4: a WhatsApp correction revokes every unused claim and reset code in the same transaction", { skip }, async () => {
+  const fixes = await import("../src/lib/admin-player-fixes");
+  const { json, phone } = await apply({ playerName: "Number Mover" });
+  const approvedMover = await approveIt(json.reference, phone);
+  const moved = { playerId: approvedMover.playerId!, code: approvedMover.code! };
+  const claim = await issue(moved.playerId, { purpose: "claim" }, asAdmin);
+  const out = await fixes.correctWhatsApp(
+    moved.playerId,
+    { whatsapp: `+91 ${nextPhone()}`, reason: "Initial wrong number fix" },
+    asAdmin,
+  );
+  assert.equal(out.ok, true);
+  const codes = await sql`select revoked_at,used_at from player_one_time_code where player_id=${moved.playerId}`;
+  assert.equal(codes.length, 1);
+  assert.ok(codes[0].revoked_at, "revoked with the number change");
+  assert.equal(codes[0].used_at, null);
+  // The code sent to the old number is refused immediately.
+  assert.equal((await redeem({ xgId: moved.code, code: claim.code, newPassword: "Too late 12" })).status, 401);
+  const [audit] = await sql`select after_value from audit_event where action='player.whatsapp_correct' and entity=${moved.playerId}`;
+  assert.equal(audit.after_value.revoked_account_codes, 1);
+  // A new code, sent to the new number, works.
+  const fresh = await issue(moved.playerId, { purpose: "claim" }, asAdmin);
+  assert.equal((await redeem({ xgId: moved.code, code: fresh.code, newPassword: "New number 1" })).status, 200);
 });

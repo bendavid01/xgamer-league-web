@@ -25,6 +25,7 @@ import {
   registrationProofMatches,
   registrationReviewReason,
   registrationVerification,
+  requireEntrantRoom,
   requireRegistrationReviewer,
 } from "./registration-review";
 
@@ -43,11 +44,12 @@ export type PendingNewPlayerRegistration = {
   name: string;
   team: string;
   createdAt: string;
-  /** "registered" gets an XG ID on approval; "guest" plays this tournament only. */
+  /**
+   * "registered" gets an XG ID on approval and signs in after redeeming an
+   * organizer's claim code; "guest" plays this tournament only.
+   */
   tier: "registered" | "guest";
-  /** A registered applicant who set a password: their account is active on approval. */
-  accountReady: boolean;
-  /** The nickname they asked for, locked on approval if still free. */
+  /** The nickname they asked for, reserved on approval if still free. */
   nickname: string | null;
   /** Every same-name record (each must be confirmed), then up to 5 same-team ones. */
   possibleMatches: PossibleMatch[];
@@ -163,12 +165,10 @@ export async function pendingNewPlayerRegistrations(
       team_name: string;
       created_at: Date;
       registration_tier: "registered" | "guest";
-      account_ready: boolean;
       pending_nickname: string | null;
     }[]
   >`
-    select id,gaming_name,team_name,created_at,registration_tier,
-      pending_password_hash is not null as account_ready,pending_nickname
+    select id,gaming_name,team_name,created_at,registration_tier,pending_nickname
     from new_player_registration_request
     where tournament_id=${tournament} and status='pending' order by created_at,id`;
   const matches = requests.length
@@ -183,7 +183,6 @@ export async function pendingNewPlayerRegistrations(
       team: r.team_name,
       createdAt: r.created_at.toISOString(),
       tier: r.registration_tier,
-      accountReady: r.account_ready,
       nickname: r.pending_nickname,
       possibleMatches: found.list,
       moreMatches: Math.max(found.teamOnlyTotal - shownTeamOnly, 0),
@@ -356,9 +355,11 @@ export async function executeNewPlayerRegistration(
           .join(", ")}. If the applicant already has an XG ID, reject this application and add them under Returning players. If each is a different person, confirm that and approve again.`,
       );
 
-    // A nickname chosen at signup is locked on approval if it is still free; if
-    // someone took it meanwhile the account is activated without one (the
-    // player picks another later) rather than holding up the approval.
+    // A nickname chosen at signup is reserved on approval if it is still free;
+    // if someone took it meanwhile the record is created without one (the
+    // player picks another when claiming) rather than holding up the approval.
+    // It is not locked yet: the signup form proves nothing about who chose it,
+    // so the verified player confirms or replaces it when they claim.
     let nickname: string | null = null;
     if (request.pending_nickname) {
       await lockNickname(tx, request.pending_nickname);
@@ -366,6 +367,9 @@ export async function executeNewPlayerRegistration(
         nickname = request.pending_nickname;
     }
 
+    // A returning guest reuses an approved entry only if one exists; the
+    // insert below refuses that, so this always adds one approved player.
+    await requireEntrantRoom(tx, t, 1);
     // Every lock is held: confirm the reviewer is still a main admin before writing.
     recheckRegistrationReviewer(organizer);
     // The XG ID is taken from the identity sequence here, inside the approval,
@@ -385,15 +389,15 @@ export async function executeNewPlayerRegistration(
           insert into player(gaming_name,team_name,contact_hash,contact_cipher,consent_at,consent_version,
             display_nickname,nickname_locked)
           values(${request.gaming_name},${request.team_name},${contactHash},${encrypt(c.verifiedPhone)},
-            ${request.created_at},${request.consent_version},${nickname},${!!nickname})
+            ${request.created_at},${request.consent_version},${nickname},false)
           on conflict(contact_hash) do nothing returning id,public_no`;
     if (!player) throw contactConflict();
-    // The password set at signup becomes the account's password now, in the
-    // same transaction: the player can sign in the moment this commits.
-    const accountActivated = !guest && !!request.pending_password_hash;
-    if (accountActivated)
-      await tx`insert into player_credential(player_id,password_hash,password_changed_at)
-        values(${player.id},${request.pending_password_hash},now())`;
+    // Login stays disabled (F1): no credential is created from anything the
+    // public form sent. A password hash stored by the earlier signup form is
+    // discarded below with the rest of the application. The player sets a
+    // password with the one-time claim code an organizer sends to the
+    // WhatsApp number verified for this approval.
+    const signupPasswordDiscarded = !!request.pending_password_hash;
     const [entry] = await tx<{ id: string }[]>`
       insert into application(tournament_id,player_id,status,verified_at,team_name,team_name_source)
       values(${t},${player.id},'approved',now(),${request.team_name},'registration')
@@ -417,8 +421,10 @@ export async function executeNewPlayerRegistration(
           playerId: player.id,
           tier: request.registration_tier,
           guest_record_reused: !!returningGuest,
-          account_activated: accountActivated,
-          nickname_locked: !!nickname,
+          account_activated: false,
+          login: guest ? "none" : "claim_code",
+          signup_password_discarded: signupPasswordDiscarded,
+          nickname_reserved: !!nickname,
           nickname_unavailable: !!request.pending_nickname && !nickname,
           team: auditRegistrationTeam(request.team_name),
           status: "approved",
@@ -438,7 +444,8 @@ export async function executeNewPlayerRegistration(
       playerId: player.id,
       applicationId: entry.id,
       tier: request.registration_tier,
-      accountActivated,
+      /** Always false: registered players sign in after redeeming a claim code. */
+      accountActivated: false as const,
       nickname,
     };
   });

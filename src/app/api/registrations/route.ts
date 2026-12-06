@@ -33,9 +33,9 @@ export async function POST(request: Request) {
     }
     const parsed = newPlayerRegistrationInput.safeParse(raw);
     if (!parsed.success) {
-      // Account fields explain themselves (password length, nickname rules).
+      // The tier explains itself.
       const account = parsed.error.issues.find((i) =>
-        ["password", "displayNickname", "tier"].includes(String(i.path[0])),
+        ["tier"].includes(String(i.path[0])),
       );
       throw new HttpError(
         400,

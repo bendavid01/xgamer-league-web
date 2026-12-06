@@ -166,6 +166,7 @@ test("Correct WhatsApp replaces the number; returning matching follows it", { sk
     contact_version: 2,
     attested: false,
     cancelled_changes: 1,
+    revoked_account_codes: 0,
     reason: "Initial wrong number fix",
   });
   const everything = JSON.stringify(

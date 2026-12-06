@@ -80,6 +80,23 @@ export default function OrganizerGate({
           </>
         )}
 
+        {gate.state === "unavailable" && (
+          <>
+            <h1 id="om-gate-title" className={s.gateTitle}>
+              Organizer console temporarily unavailable
+            </h1>
+            <p className={s.gateText}>
+              We couldn&apos;t confirm your organizer access just now, so
+              Organizer Manager stays closed. Please try again in a moment.
+            </p>
+            <div className={s.gateActions}>
+              <Link href="/admin" prefetch={false} className={s.gateSecondary}>
+                Try again
+              </Link>
+            </div>
+          </>
+        )}
+
         {gate.state === "unconfigured" && (
           <>
             <h1 id="om-gate-title" className={s.gateTitle}>

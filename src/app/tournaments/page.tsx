@@ -18,6 +18,7 @@ import {
   type PublicTournament,
 } from "@/lib/tournaments";
 import { getLiveStatus, REFRESH_SECONDS } from "@/lib/live";
+import { publicTournamentView } from "@/lib/public-view";
 import { PlayerCode, PlayerName } from "@/components/PlayerName";
 import { FORMAT_LABEL, formatChoice, PLACE_LABEL } from "@/lib/labels";
 
@@ -82,10 +83,12 @@ export default async function Tournaments({
   const tab: Tab = TABS.some(([k]) => k === params.tab)
     ? (params.tab as Tab)
     : defaultTab(chosen);
-  const [data, stream] = await Promise.all([
+  const [loaded, stream] = await Promise.all([
     getTournament(chosen.id),
     tab === "live" ? getLiveStatus() : Promise.resolve(null),
   ]);
+  // Public keys only from here on: no player or fixture UUID reaches the page (F6).
+  const data = loaded ? publicTournamentView(loaded) : null;
   const t = chosen;
   const format = formatChoice(t);
   const players = data?.players ?? [];

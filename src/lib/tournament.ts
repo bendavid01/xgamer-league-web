@@ -1,3 +1,5 @@
+import { MAX_ENTRANTS } from "./limits";
+
 export type Entrant = { id: string; name: string };
 export type Fixture = {
   id: string;
@@ -74,8 +76,8 @@ export function qualifyLeaguePhase(
   return ranked.slice(0, 8);
 }
 function validate(entrants: Entrant[]) {
-  if (entrants.length < 2 || entrants.length > 128)
-    throw new Error("Enter between 2 and 128 participants.");
+  if (entrants.length < 2 || entrants.length > MAX_ENTRANTS)
+    throw new Error(`Enter between 2 and ${MAX_ENTRANTS} participants.`);
   if (
     new Set(entrants.map((e) => e.id)).size !== entrants.length ||
     entrants.some((e) => !e.id || !e.name.trim())

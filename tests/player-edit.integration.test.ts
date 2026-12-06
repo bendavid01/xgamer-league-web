@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import postgres from "postgres";
 import { isLocalTestDatabase, testDatabaseUrl } from "./helpers/test-database";
+import { offlineArchive } from "./helpers/offline-archive";
 import { approveNewPlayer } from "./helpers/approve-new-player";
 
 const base = testDatabaseUrl();
@@ -1182,7 +1183,7 @@ test(
         /organizer_|registration_record|Attested|Corrected|team_name_source/,
       );
       // Data health: 4 sources + "Not recorded" on separate lines; entry mode with gaps is flagged.
-      const report = await healthReport();
+      const report = await healthReport(offlineArchive);
       const check = report.flatMap((s) => s.checks);
       const teams = check.find((c) => c.title === "Team names per tournament")!;
       assert.deepEqual(

@@ -95,7 +95,7 @@ export default async function AllTimeRanking() {
               </thead>
               <tbody>
                 {players.map((p, i) => (
-                  <tr key={p.id} className={i < 3 ? `rank-${i + 1}` : ""}>
+                  <tr key={p.code} className={i < 3 ? `rank-${i + 1}` : ""}>
                     <td>{i + 1}</td>
                     <th scope="row">
                       <Link href={`/players/${p.code}`}>{p.name}</Link>
@@ -142,7 +142,7 @@ export default async function AllTimeRanking() {
               {b.rows.length ? (
                 <ol>
                   {b.rows.map((p, i) => (
-                    <li key={p.id}>
+                    <li key={p.code}>
                       <span className="board-rank">{i + 1}</span>
                       <Link href={`/players/${p.code}`} className="board-name">
                         {p.name}
@@ -163,7 +163,7 @@ export default async function AllTimeRanking() {
             {inForm.length ? (
               <ol>
                 {inForm.map((p, i) => (
-                  <li key={p.id}>
+                  <li key={p.code}>
                     <span className="board-rank">{i + 1}</span>
                     <Link href={`/players/${p.code}`} className="board-name">
                       {p.name}

@@ -7,19 +7,6 @@ type Result =
   | { kind: "error"; message: string }
   | null;
 
-/** Checked here for a quick answer; the server applies the same rules. */
-function accountProblem(data: FormData) {
-  const password = String(data.get("password") ?? "");
-  const nickname = String(data.get("displayNickname") ?? "").trim();
-  if ([...nickname].length < 2 || [...nickname].length > 24)
-    return "Display nicknames are 2–24 characters.";
-  if (password.length < 8 || password.length > 128)
-    return "Passwords are 8–128 characters.";
-  if (password !== data.get("confirmPassword"))
-    return "The two passwords don't match.";
-  return null;
-}
-
 export default function RegistrationForm({
   tournament,
 }: {
@@ -47,7 +34,7 @@ export default function RegistrationForm({
               Share your reference privately with an organizer on Discord.{" "}
               {result.tier === "guest"
                 ? "If they approve it, you play this tournament as a guest."
-                : "If they approve it, you receive your permanent XG ID and can sign in at /login with the password you chose."}
+                : "If they approve it, you receive your permanent XG ID. An organizer then sends a one-time claim code to your verified WhatsApp number: use it at /login to set your password and nickname."}
             </p>
           </>
         ) : (
@@ -68,13 +55,6 @@ export default function RegistrationForm({
         setBusy(true);
         setResult(null);
         const data = new FormData(event.currentTarget);
-        const registered = kind === "new" && tier === "registered";
-        const problem = registered ? accountProblem(data) : null;
-        if (problem) {
-          setResult({ kind: "error", message: problem });
-          setBusy(false);
-          return;
-        }
         try {
           const res = await fetch("/api/registrations", {
             method: "POST",
@@ -86,14 +66,6 @@ export default function RegistrationForm({
                 : {
                     playerName: data.get("playerName"),
                     tier,
-                    ...(registered
-                      ? {
-                          password: data.get("password"),
-                          displayNickname: String(
-                            data.get("displayNickname") ?? "",
-                          ).trim(),
-                        }
-                      : {}),
                   }),
               teamName: data.get("teamName"),
               phone: data.get("phone"),
@@ -241,11 +213,7 @@ export default function RegistrationForm({
               </span>
             </label>
           ) : (
-            <div
-              className={
-                tier === "registered" ? "grid gap-5 sm:grid-cols-2" : undefined
-              }
-            >
+            <div>
               <label className="block">
                 Gaming name
                 <input
@@ -263,62 +231,15 @@ export default function RegistrationForm({
                   Your in-game name, used on fixtures and the tournament roster.
                 </span>
               </label>
-              {tier === "registered" && (
-                <label className="block">
-                  Display nickname
-                  <input
-                    required
-                    name="displayNickname"
-                    minLength={2}
-                    maxLength={24}
-                    className="control-input"
-                    autoComplete="off"
-                    placeholder="e.g. The Wall"
-                    aria-describedby="nickname-hint"
-                  />
-                  <span id="nickname-hint" className="reg-hint">
-                    Your public profile handle (2–24 characters). Locked once
-                    you&apos;re approved.
-                  </span>
-                </label>
-              )}
             </div>
           )}
           {kind === "new" && tier === "registered" && (
-            <div>
-              <div className="grid gap-5 sm:grid-cols-2">
-                <label className="block">
-                  Password
-                  <input
-                    required
-                    name="password"
-                    type="password"
-                    minLength={8}
-                    maxLength={128}
-                    className="control-input"
-                    autoComplete="new-password"
-                    aria-describedby="password-hint"
-                  />
-                </label>
-                <label className="block">
-                  Confirm password
-                  <input
-                    required
-                    name="confirmPassword"
-                    type="password"
-                    minLength={8}
-                    maxLength={128}
-                    className="control-input"
-                    autoComplete="new-password"
-                    aria-describedby="password-hint"
-                  />
-                </label>
-              </div>
-              <p id="password-hint" className="reg-hint">
-                At least 8 characters. Once approved, you sign in to the Player
-                Hub with your XG ID and this password.
-              </p>
-            </div>
+            <p className="reg-hint">
+              No password or nickname yet. Once you&apos;re approved, an
+              organizer sends a one-time claim code to your verified WhatsApp
+              number. Use it at /login with your XG ID to set your Player Hub
+              password and display nickname.
+            </p>
           )}
         </section>
 

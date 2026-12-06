@@ -813,8 +813,11 @@ async function apply(tx: Tx, user: Who, c: ContactCommand) {
         where id=${playerId} and contact_version=${ch.from_contact_version} and deleted_at is null
         returning contact_version`;
     if (!done) throw new HttpError(409, CHANGED);
+    // Same transaction as the number change (F4): no claim or reset code sent
+    // to the old number can be redeemed once the number has moved.
+    const revoked = await revokeOneTimeCodes(tx, playerId);
     await finish(tx, ch.id, "completed", approvedBy);
-    return done.contact_version as number;
+    return { version: done.contact_version as number, revoked };
   };
 
   /* ── Code (and, for eFootball evidence, the possession challenge) ── */
@@ -865,7 +868,7 @@ async function apply(tx: Tx, user: Who, c: ContactCommand) {
     }
     if (ch.route === "established_channel") {
       if (!player.contact_verified_at) throw new HttpError(409, CHANGED);
-      const version = await complete(
+      const { version, revoked } = await complete(
         "organizer_attested_established_channel",
         null,
       );
@@ -883,6 +886,7 @@ async function apply(tx: Tx, user: Who, c: ContactCommand) {
           outcome: "completed",
           contact_version: version,
           method: "organizer_attested_established_channel",
+          revoked_account_codes: revoked,
         }),
       );
       return { ok: true, changeId: ch.id, status: "completed" };
@@ -946,7 +950,7 @@ async function apply(tx: Tx, user: Who, c: ContactCommand) {
   }
   if (player.contact_version !== ch.from_contact_version)
     throw new HttpError(409, CHANGED);
-  const version = await complete(
+  const { version, revoked } = await complete(
     "organizer_attested_independent_evidence",
     user.id,
   );
@@ -964,6 +968,7 @@ async function apply(tx: Tx, user: Who, c: ContactCommand) {
       outcome: "completed",
       contact_version: version,
       method: "organizer_attested_independent_evidence",
+      revoked_account_codes: revoked,
       requested_by: ch.requested_by,
       reviewed_verification_record: c.reviewed,
       reason: auditText(c.reason),
@@ -1134,6 +1139,8 @@ export async function correctContactAsMainAdmin(
       returning contact_version`;
     if (!done)
       throw new HttpError(409, "Changed by someone else. Reload and try again.");
+    // Same transaction as the correction (F4): codes sent to the old number die with it.
+    const revoked = await revokeOneTimeCodes(tx, playerId);
     await tx`insert into audit_event(actor,actor_name,actor_role,action,entity,summary,affected,before_value,after_value)
       values(${user.id},${auditText(user.name ?? null)},'admin','player.whatsapp_correct',${playerId},
         'Corrected WhatsApp number (main admin)',${code},
@@ -1142,6 +1149,7 @@ export async function correctContactAsMainAdmin(
           contact_version: done.contact_version,
           attested: false,
           cancelled_changes: cancelled,
+          revoked_account_codes: revoked,
           reason: auditText(reason),
         })})`;
     return {
@@ -1152,6 +1160,19 @@ export async function correctContactAsMainAdmin(
       cancelledChanges: cancelled,
     };
   });
+}
+
+/**
+ * Every outstanding (unused, unrevoked) claim and reset code of the player.
+ * Organizers send these codes to the player's WhatsApp number, so when that
+ * number changes they stop working in the same transaction (F4). A new code
+ * can be issued for the new number afterwards.
+ */
+async function revokeOneTimeCodes(tx: Tx, playerId: string) {
+  const rows = await tx`update player_one_time_code set revoked_at=now()
+    where player_id=${playerId} and used_at is null and revoked_at is null
+    returning id`;
+  return rows.length;
 }
 
 /** Ends the player's open number changes; their new-number data is erased. */
